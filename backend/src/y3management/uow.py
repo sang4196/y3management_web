@@ -50,7 +50,10 @@ from y3management.pt_operations.public import (
     CatalogPort,
     PassPort,
     PassStatePort,
+    SupportPort,
 )
+from y3management.pt_operations.support_repository import SupportRepository
+from y3management.pt_operations.supports import Supports
 from y3management.workforce.application import Workforce
 from y3management.workforce.infrastructure import Repository as WorkforceRepository
 from y3management.workforce.public import WorkforcePort
@@ -74,6 +77,7 @@ class Work:
     pass_states: PassStatePort
     adjustments: AdjustmentPort
     assignments: AssignmentPort
+    supports: SupportPort
 
 
 class UnitOfWork:
@@ -122,6 +126,7 @@ class UnitOfWork:
                     PassStates(StateRepository(session)),
                     Adjustments(AdjustmentRepository(session)),
                     Assignments(AssignmentRepository(session)),
+                    Supports(SupportRepository(session)),
                 )
                 try:
                     yield work

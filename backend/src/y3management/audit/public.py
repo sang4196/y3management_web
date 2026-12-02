@@ -83,6 +83,8 @@ class OperatorAccountEvent:
 
 
 class AuditPort(Protocol):
+    def append_support(self, event: SupportChanged) -> None: ...
+    def seal_support(self, org: UUID, operation: UUID, clock: datetime) -> None: ...
     def append_assignment(self, event: PassAssigned) -> None: ...
     def seal_assignment(self, org: UUID, operation: UUID, clock: datetime) -> None: ...
 
@@ -439,4 +441,22 @@ class PassAssigned:
     after_trainer: UUID
     target_trainer_version: int
     before_recorded_at: datetime
+    recorded_at: datetime
+
+
+@dataclass(frozen=True)
+class SupportChanged:
+    organization_id: UUID
+    operation_id: UUID
+    member_id: UUID
+    trainer_id: UUID
+    member_version: int
+    management_home: UUID
+    actor_id: UUID
+    actor_role: str
+    actor_branch: UUID | None
+    before_version: int
+    after_version: int
+    before_granted: bool
+    after_granted: bool
     recorded_at: datetime

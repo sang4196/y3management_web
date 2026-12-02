@@ -27,6 +27,7 @@ from y3management.audit.public import (
     PassStateChanged,
     PasswordEmergencyEvent,
     ProductEvent,
+    SupportChanged,
     TrainerHomeEvent,
     TrainerIdentityEvent,
     TrainerRegistered,
@@ -425,6 +426,29 @@ class Audit:
                 "UPDATE audit_pass_assignment_events SET recorded_at=:t WHERE organization_id=:o "
                 "AND "
                 "operation_id=:i"
+            ),
+            {"o": org, "i": operation, "t": clock},
+        )
+
+    def append_support(self, event: SupportChanged) -> None:
+        values = asdict(event)
+        columns = tuple(values)
+        self.s.execute(
+            text(
+                "INSERT INTO audit_member_support_events(id,"
+                + ",".join(columns)
+                + ") VALUES(:id,"
+                + ",".join(":" + c for c in columns)
+                + ")"
+            ),
+            {"id": uuid4(), **values},
+        )
+
+    def seal_support(self, org: UUID, operation: UUID, clock: datetime) -> None:
+        self.s.execute(
+            text(
+                "UPDATE audit_member_support_events SET recorded_at=:t WHERE organization_id=:o "
+                "AND operation_id=:i"
             ),
             {"o": org, "i": operation, "t": clock},
         )

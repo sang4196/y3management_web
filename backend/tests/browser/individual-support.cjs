@@ -1,0 +1,147 @@
+ 'use strict';
+const fs=require('fs'),path=require('path'),R=process.env.Y3_BROWSER_RUN;
+const checks={},required=JSON.parse(fs.readFileSync(path.join(R,'required-checks.json')));
+let stage='start',geometry=null;
+(async()=>{let browser;const releases=[];try{
+const {chromium}=require(path.join(R,'playwright-core'));
+const cfg=JSON.parse(fs.readFileSync(path.join(R,'input.json')));
+browser=await chromium.launch({executablePath:path.join(R,'browser-binaries/chrome'),headless:true,
+chromiumSandbox:true,args:['--no-proxy-server','--disable-background-networking']});
+const context=await browser.newContext({ignoreHTTPSErrors:false}),p=await context.newPage();
+async function signin(client=p,login='master.test',password=cfg.masterPassword){
+ await client.goto(cfg.origin+'/login');await client.locator('#identifier').fill(login);
+ await client.locator('#password').fill(password);
+ const response=client.waitForResponse(r=>r.url().endsWith('/auth/login'));
+ await client.locator('#password-form button').click();if((await response).status()!==204)throw Error();
+ await client.locator('#members-link').waitFor();
+}
+async function api(route,body,client=p){return client.evaluate(async({route,body})=>{
+ const me=await(await fetch('/api/v1/auth/me')).json();let headers={'X-Y3-Expected-Actor':me.account_id};
+ if(body){const c=await(await fetch('/api/v1/auth/csrf',{headers:{'X-Y3-Client':'browser'}})).json();
+ headers={...headers,'Content-Type':'application/json','X-CSRF-Token':c.csrf_token};}
+ const r=await fetch('/api/v1'+route,{method:body?'POST':'GET',headers,...(body?{body:JSON.stringify(body)}:{})});
+ return {status:r.status,body:r.status===204?{}:await r.json()};},{route,body});}
+const uuid=()=>p.evaluate(()=>crypto.randomUUID());
+async function branch(code){const r=await api('/admin/branches',{code,name:'가상 '+code});if(r.status!==201)throw Error();return r.body.id;}
+async function choose(page,trainer){
+ await page.locator('#members button').filter({hasText:'가상 지원 회원'}).click();
+ await page.locator('#support-trainer option[value="'+trainer+'"]').waitFor({state:'attached'});
+ await page.locator('#support-trainer').selectOption(trainer);
+ await page.waitForFunction(()=>!document.querySelector('#support-grant').disabled);
+}
+async function saved(page,granted,version){await page.waitForFunction(({granted,version})=>{
+ const s=document.querySelector('#support-selection').textContent,m=document.querySelector('#message').textContent;
+ return s.includes('v'+version)&&m.includes(granted?'개별 지원을 지정했습니다.':'개별 지원을 해제했습니다.');},{granted,version});}
+stage='login';await signin();checks.trusted_https=await p.evaluate(()=>isSecureContext);
+checks.member_menu=await p.locator('#members-link').getAttribute('href')==='/members';
+const a=await branch('SUPPORT-A'),b=await branch('SUPPORT-B');
+const tr=await api('/admin/trainers',{operation_id:await uuid(),name:'X'.repeat(200),phone:'가상',home_branch_id:b,
+ rate_percent:0,fixed_amount_won:'0',base_salary_won:'0',base_salary_start_month:'2020-01'});if(tr.status!==201)throw Error();
+const trainer=tr.body.trainer.id;
+const m=await api('/admin/members',{operation_id:await uuid(),name:'가상 지원 회원',phone:'01020000000',home_branch_id:a});if(m.status!==200)throw Error();
+const member=m.body.current_member.id,base='/admin/members/'+member,support=base+'/supports/'+trainer;
+await p.locator('#members-link').click();
+stage='late-list404';let entered,release,finished,heldRequest;
+const held=new Promise(r=>entered=r),gate=new Promise(r=>release=r),done=new Promise(r=>finished=r);releases.push(release);
+const listing='**/api/v1'+base+'/supports?*';
+await p.route(listing,async route=>{heldRequest=route.request();const response=await route.fetch();if(response.status()!==200)throw Error();
+ entered();await gate;await route.fulfill({status:404,contentType:'application/json',body:JSON.stringify({detail:'not_found'})});finished();},{times:1});
+await p.locator('#members button').filter({hasText:'가상 지원 회원'}).click();await held;
+await choose(p,trainer);const current=await p.locator('#support-selection').textContent();
+const delivered=heldRequest.response();release();await done;const stale=await delivered;
+if(!stale||stale.status()!==404)throw Error();await p.unroute(listing);await p.waitForLoadState('networkidle');
+checks.stale_support404_keeps_current_selection=stale.status()===404&&current.includes('v0')&&await p.locator('#support-selection').textContent()===current&&await p.locator('#support-grant').isEnabled();
+checks.minimum_candidate_no_login_required=await p.locator('#support-trainer option[value="'+trainer+'"]').count()===1;
+await p.setViewportSize({width:390,height:844});checks.mobile_390_long_trainer=await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+stage='grant-ack-loss';const write='**/api/v1'+support;let command,posts=0;
+const count=r=>{if(r.method()==='POST'&&r.url().endsWith(support))posts++;};p.on('request',count);
+await p.route(write,async route=>{command=route.request().postDataJSON();const r=await route.fetch();if(r.status()!==200)throw Error();await route.abort('failed');});
+await p.locator('#support-grant').click();await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('같은 작업번호'));await p.unroute(write);
+checks.pending_clears_member_pii=await p.locator('#name').inputValue()===''&&await p.locator('#phone').inputValue()===''&&await p.locator('#members button').count()===0;
+await p.locator('#reconcile').click();await saved(p,true,1);
+checks.receipt_recovery_without_new_post=posts===1&&(await api(support)).body.entry.support.granted;
+checks.grant_exact_cas=command.expected_support_version===0&&command.expected_member_version===1&&command.expected_trainer_version===1;
+p.off('request',count);
+stage='release-regrant';let response=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith(support));
+await p.locator('#support-release').click();if((await response).status()!==200)throw Error();await saved(p,false,2);
+checks.release_same_pair=(await api(support)).body.entry.support.version===2;
+response=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith(support));
+await p.locator('#support-grant').click();if((await response).status()!==200)throw Error();await saved(p,true,3);
+const old=(await api('/admin/member-support-operations/'+command.operation_id)).body;
+checks.regrant_preserves_committed_history=old.committed_support.version===1&&old.current_support.version===3&&old.committed_support.granted&&old.current_support.granted;
+stage='inactive-member-release';const off=await api(base+'/deactivate',{operation_id:await uuid(),expected_member_version:1});if(off.status!==200)throw Error();
+await p.locator('#refresh').click();await p.locator('#members button').filter({hasText:'가상 지원 회원'}).click();
+await p.locator('#support-list button').click();await p.waitForFunction(()=>!document.querySelector('#support-release').disabled);
+checks.inactive_member_grant_disabled_release_enabled=await p.locator('#support-grant').isDisabled()&&await p.locator('#support-release').isEnabled();
+response=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith(support));
+await p.locator('#support-release').click();if((await response).status()!==200)throw Error();await saved(p,false,4);
+checks.inactive_member_actual_release=!(await api(support)).body.entry.support.granted;
+stage='ba-home-a-operator-b';const issued=await api('/admin/accounts',{login_id:'support.branch',branch_id:a});if(issued.status!==201)throw Error();
+const baContext=await browser.newContext({ignoreHTTPSErrors:false}),ba=await baContext.newPage();
+await ba.goto(issued.body.setup_link);await ba.locator('#password').fill(cfg.branchPassword);
+const complete=ba.waitForResponse(r=>r.url().endsWith('/auth/credentials/complete'));await ba.locator('#submit').click();if((await complete).status()!==204)throw Error();
+const lookup=await api('/admin/operator-roles/lookup',{login_id:'support.branch',branch_id:b});
+const grant=await api('/admin/operator-roles/'+lookup.body.account_id+'/changes',{operation_id:await uuid(),expected_account_version:lookup.body.account_version,
+ expected_operator_version:0,branch_id:b,desired_granted:true});if(grant.status!==200)throw Error();
+await signin(ba,'support.branch',cfg.branchPassword);await ba.locator('#members-link').click();
+await ba.locator('#members button').click();await ba.locator('#support-list button').click();
+await ba.waitForFunction(()=>!document.querySelector('#support-release').disabled);
+checks.current_home_ba_can_release=await ba.locator('#support-panel').isVisible();
+let baPosts=0,baCommand;const countBA=r=>{if(r.method()==='POST'&&r.url().endsWith(support))baPosts++;};ba.on('request',countBA);
+await ba.route(write,async route=>{baCommand=route.request().postDataJSON();const r=await route.fetch();if(r.status()!==200)throw Error();await route.abort('failed');});
+await ba.locator('#support-release').click();await ba.waitForFunction(()=>document.querySelector('#message').textContent.includes('같은 작업번호'));await ba.unroute(write);
+const moved=await api(base+'/home',{operation_id:await uuid(),expected_member_version:2,target_home_branch_id:b});if(moved.status!==200)throw Error();
+await ba.locator('#reconcile').click();await ba.waitForFunction(()=>document.querySelector('#message').textContent.includes('현재 권한으로 확인할 수 없습니다'));
+checks.home_move_receipt_unknown_clears_pii=await ba.locator('#name').inputValue()===''&&await ba.locator('#phone').inputValue()===''&&await ba.locator('#support-list button').count()===0&&await ba.locator('#operation').textContent().then(t=>t.includes(baCommand.operation_id));
+await ba.locator('#support-uncertain').click();await ba.waitForFunction(()=>document.querySelector('#message').textContent.includes('이전 지원 변경 결과는 불명'));
+checks.unknown_ack_current_list_no_new_post=baPosts===2&&await ba.locator('#members button').count()===1&&await ba.locator('#support-panel').isHidden();
+await ba.locator('#members button').click();await ba.waitForFunction(()=>document.querySelector('#selection').textContent.includes('v3'));
+checks.operator_does_not_manage_support=await ba.locator('#support-panel').isHidden()&&(await api(support,undefined,ba)).status===404;
+ba.off('request',countBA);
+stage='old-home404-new-member';
+const returned=await api(base+'/home',{operation_id:await uuid(),expected_member_version:3,target_home_branch_id:a});if(returned.status!==200)throw Error();
+const second=await api('/admin/members',{operation_id:await uuid(),name:'가상 현재 지원 회원',phone:'01020000001',home_branch_id:a});if(second.status!==200)throw Error();
+const secondMember=second.body.current_member.id,newSupport='/admin/members/'+secondMember+'/supports/'+trainer;
+await ba.locator('#refresh').click();await ba.waitForFunction(()=>document.querySelector('#members').children.length===2);
+let homeEntered,fetchHome,homeReady,releaseHome,homeFinished,oldHomeRequest;
+const homeHeld=new Promise(r=>homeEntered=r),fetchGate=new Promise(r=>fetchHome=r);
+const actual404=new Promise(r=>homeReady=r),deliverGate=new Promise(r=>releaseHome=r);
+const homeDone=new Promise(r=>homeFinished=r);releases.push(fetchHome,releaseHome);
+const oldHomes='**/api/v1'+base+'/home-candidates?*';
+await ba.route(oldHomes,async route=>{
+ stage='old-home-held';oldHomeRequest=route.request();homeEntered();await fetchGate;
+ const result=await route.fetch();if(result.status()!==404)throw Error();
+ stage='old-home-actual404';homeReady();await deliverGate;
+ await route.fulfill({response:result});homeFinished();
+},{times:1});
+await ba.locator('#members button').filter({hasText:'가상 지원 회원'}).click();await homeHeld;
+const movedAgain=await api(base+'/home',{operation_id:await uuid(),expected_member_version:4,target_home_branch_id:b});if(movedAgain.status!==200)throw Error();
+fetchHome();await actual404;
+await ba.locator('#members button').filter({hasText:'가상 현재 지원 회원'}).click();
+await ba.locator('#support-trainer option[value="'+trainer+'"]').waitFor({state:'attached'});
+await ba.locator('#support-trainer').selectOption(trainer);
+await ba.waitForFunction(()=>!document.querySelector('#support-grant').disabled);
+const currentSupport=await ba.locator('#support-selection').textContent();
+const deliveredHome=oldHomeRequest.response();releaseHome();await homeDone;
+const lateHome=await deliveredHome;if(!lateHome||lateHome.status()!==404)throw Error();
+await ba.unroute(oldHomes);await ba.waitForLoadState('networkidle');
+const kept=await ba.locator('#name').inputValue()==='가상 현재 지원 회원'&&
+ await ba.locator('#phone').inputValue()==='01020000001'&&
+ await ba.locator('#support-selection').textContent()===currentSupport&&currentSupport.includes('v0')&&
+ await ba.locator('#support-trainer').inputValue()===trainer&&await ba.locator('#support-grant').isEnabled();
+stage='old-home404-kept-selection';if(!kept)throw Error();
+const latestResponse=ba.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith(newSupport));
+stage='old-home404-current-member-click';await ba.locator('#support-grant').click();
+stage='old-home404-current-member-http';const latest=await latestResponse;
+stage='old-home404-current-member-status';if(latest.status()!==200)throw Error();
+const latestCommand=latest.request().postDataJSON();const latestBody=await latest.json();
+stage='old-home404-current-member-ui';await saved(ba,true,1);
+checks.old_home_actual404_keeps_current_member_support_and_submit=lateHome.status()===404&&kept&&
+ latestCommand.expected_member_version===1&&latestCommand.expected_support_version===0&&
+ latestCommand.operation_id!==baCommand.operation_id&&latestBody.current_support.member_id===secondMember&&
+ latestBody.current_support.trainer_id===trainer&&latestBody.current_support.granted===true;
+await baContext.close();
+for(const key of required)if(checks[key]!==true)throw Error();
+fs.writeFileSync(path.join(R,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));
+}catch{console.error('WORKFORCE_BROWSER_FAILED stage='+stage);console.error('WORKFORCE_DIAGNOSTIC='+JSON.stringify(checks));process.exitCode=1;}
+finally{for(const release of releases)release();if(browser)await browser.close();}})();

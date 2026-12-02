@@ -204,3 +204,30 @@ fast323·Ruff·mypy178·Import Linter10이 통과했고, 담당 교체 native19�
 문구 초기화·응답/현재 담당/상세 버전 확인으로 교정했고, 이후 실제 늦은 Home200 전달 회귀도
 assignmentList의 상태 변경 전 generation·현재 선택 ID/version 확인으로 차단하여 통과했다.
 기존 경고2개는 유지하며 PG951개 미선정 및 원본 DB 적용·운영 검증은 이번 인수 범위 밖이다.
+
+
+## 개별 지원 지정·해제 증분 (0029, 구현·검증 완료·로컬 인수)
+
+2026-12-02의 기존 답변 동일 적용을 따른다. 현재 Member Home Master/BA만 관리자 화면에서 최소 관계·
+Trainer 후보 이름/UUID/version을 읽고 지정/해제하며 Trainer 일반 회원 조회/전화번호·PT/정산을 구현하지 않는다.
+PT Operations의 조직/Member/Trainer pair unique head와 별도 append 순번/TZ-aware 시각 이력,
+원 명령 UUID/Actor·현재 Member Home·전후 상태만의 typed Audit를 상위 UoW에서 원자적으로 저장한다.
+Membership AssignmentMember.active와 Workforce의 기존 최소 공개 facts를 사용하고
+설치 lock→현재 Branch→Member→Trainer→pair 순서, Member/pair/신규 Trainer CAS·최종 원 세션 기한을 확인한다.
+신규/재지정만 양쪽 업무 활성이고 Home 운영/IAM 적격은 별개다. 해제는 비활성/중단/로그인 불가도 허용한다.
+미존재 pair 읽기는 version0/false의 가상 현재값이며 해제404는 행/receipt/Audit를 만들지 않는다.
+첫 실제 지정의 baseline0은 과거 허용 이벤트가 아니며 actual 변경만 순번/Audit/touch를 늘린다.
+해제→재지정 전후 시점/순번은 보존하고 원 Actor receipt/replay도 현재 Member Home 관리 권한을 재확인한다.
+현재 Member의 업무 비활성/Home 이동·Trainer 비활성/복귀/IAM 변화는 지원 관계를 자동 변경하지 않는다.
+Member 패널은 현재 owner/CSRF와 generation/선택 ID·version을 묶고 늦은 성공·오류 모두 현재 선택에만 반영한다.
+ACK 불명은 원 UUID로만 대사하며 Home 이동 후404는 옛 개인정보를 지우고 명시 확인 후 현재 목록으로 복귀한다.
+실제28→29 보존/inverse·25→최신 compound·pair/receipt 손실 guard, 동시 최초 지정/CAS·최종 시각/rollback·
+실제 지연 오류 및 UI를 검증 대상으로 한다. 과거 revision/공통 lifecycle·의존성/운영 DB는 변경하지 않는다.
+
+로컬 인수 결과: 실제28↔29의 기존 행/shape·역변환/손실 guard와 seeded25→29가 통과했고,
+선정 PG58개 고유 노드(초기52+구 guard 교정1+나머지5)가 통과했으며 native17 반복1회는 별개다.
+fast331·Ruff·mypy184·Import Linter10과 최종 지원 native17·공유 Member Home native14·담당 교체 native19가 통과했다.
+첫 helper 목표 revision 판정 실패는 해당 반환을 추가해 기존 guard를 유지하며 교정했고,
+추가 native 제출 단계 미도달 이후 CJS의 실제 응답/request 대조·단계 진단으로 재실행해 통과했다.
+해당 native 실패의 세부 원인은 관측 증거 이상으로 단정하지 않는다.
+기존 경고2개는 유지하며 이번 결과는 선정 범위의 로컬 검증으로, 전체 PG·원본 DB 적용·운영 검증은 포함하지 않는다.

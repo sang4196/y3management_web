@@ -1,5 +1,12 @@
 # Open Questions / 후속 TODO
 
+## 2026-12-02 — 개별 지원 상태·관계 수명의 기존 답변 동일 적용
+
+[결정 추적](product-decisions.md#review-20261202-individual-support-consistency)의 Member/Trainer 업무 활성,
+양쪽 Home/Trainer IAM 독립, 기존 관계 유지·현재 적격에 따른 실제 접근 차단·관리자 해제를 적용한다.
+아래 역사적 대상 상태/관계 수명 미결정 표기는 이 한정 조합의 새 질문 근거로 쓰지 않는다.
+Trainer 일반 회원 조회·전화번호/실제 PT·과거 수업·지급/정산의 상세 계약·다른 OPEN/전역 PROPOSED는 별도다.
+
 2026-11-27 [MEM-1=A-2 / MEM-2=B-1](product-decisions.md#review-20261127-membership-basics) 부분 해결:
 회원 번호는 국내 휴대전화만 허용하고, 현재 권한 범위의 이름·전화번호 수정은 Member/기존 Home 비활성에도 허용하며 상태를 유지한다.
 신규 비활성 Branch 배정 금지·기존 필수값/중복/UUID·역할별 현재 Scope는 확정돼 재질문하지 않는다.

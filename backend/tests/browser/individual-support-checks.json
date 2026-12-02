@@ -1,0 +1,19 @@
+[
+  "trusted_https",
+  "member_menu",
+  "stale_support404_keeps_current_selection",
+  "minimum_candidate_no_login_required",
+  "mobile_390_long_trainer",
+  "pending_clears_member_pii",
+  "receipt_recovery_without_new_post",
+  "grant_exact_cas",
+  "release_same_pair",
+  "regrant_preserves_committed_history",
+  "inactive_member_grant_disabled_release_enabled",
+  "inactive_member_actual_release",
+  "current_home_ba_can_release",
+  "home_move_receipt_unknown_clears_pii",
+  "unknown_ack_current_list_no_new_post",
+  "operator_does_not_manage_support",
+  "old_home_actual404_keeps_current_member_support_and_submit"
+]

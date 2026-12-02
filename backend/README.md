@@ -659,7 +659,7 @@ Member/기존 Home 비활성에도 이름·전화 수정은 허용하고 각각�
 현재 Actor UUID 헤더와 쓰기의 Origin/CSRF가 필요하며 version CAS·원 Actor/명령 전체의 operation receipt로 결과를 대사한다.
 원래 확정 사실과 fresh 현재값은 다르다. 읽기/no-op/replay는 활동을 갱신하지 않는다.
 
-현재 앱은 정확0028에서만 인증 업무를 실행한다. 원래0001–0022·정책2/target14와 모든 기존 업무 행을 보존한다.
+현재 앱은 정확0029에서만 인증 업무를 실행한다. 원래0001–0022·정책2/target14와 모든 기존 업무 행을 보존한다.
 Membership가 비어 있을 때만22로 lossless inverse를 허용하며 receipt/no-op 등 새 사실도 파괴 downgrade를 막는다.
 검사는 기존 fast와 전용PG fixture를 사용한다. 새 파일은 `test_membership_policy.py`, `test_membership.py`,
 `test_membership_storage.py`, `test_membership_browser.py`이며 native는 기존90초 runner의 독립 Membership/경합/Scope profile이다.
@@ -709,3 +709,13 @@ Trainer 업무 활성은 Home 활성·계정 로그인 가능 여부와 독립�
 `/api/v1/admin/pass-assignment-operations/{operation}`다. 비활성 기존 Member/Home·소진/만료와
 대상 Home/IAM 상태는 독립이며 Issued/Operator scope로 현재 Home 관리자 인가를 대체하지 않는다.
 담당 원본·잔여/만료·과거 업무는 보존하고 추가 필수 사유/과거 PT·지원·정산 기능은 도입하지 않는다.
+
+
+## 개별 지원 지정·해제 (0029, 독립 검증 대기)
+
+`/members`의 현재 Home 관리자 패널에서 개별 지원을 관리한다.
+`/api/v1/admin/members/{member}/supports`와 `support-trainers`는 최소 관리 조회/후보이며,
+`supports/{trainer}`의 GET/POST는 현재 pair 조회/명령, `/api/v1/admin/member-support-operations/{operation}`는
+원 Actor의 현재 Home 관리자 인가를 유지하는 대사다. 최초 pair CAS0·현재 Member version·신규 Trainer version을
+결속하고 해제는 업무/IAM/Home 상태와 독립이다. 지원 이력은 별도 순번과 TZ-aware 실제 확정 시각을 보존하며
+그 자체로 Trainer 일반 회원 조회·PT·과거 수업·지급/정산 API를 추가하지 않는다.

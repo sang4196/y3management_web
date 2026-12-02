@@ -138,3 +138,4 @@ class AssignmentMember:
     organization_id: UUID
     home_branch_id: UUID
     version: int
+    active: bool

@@ -55,6 +55,7 @@ def run_browser(
     pass_expiration: bool = False,
     pass_adjustment: bool = False,
     pass_assignment: bool = False,
+    individual_support: bool = False,
     trainer: bool = False,
     trainer_roles: bool = False,
 ) -> None:
@@ -183,7 +184,9 @@ def run_browser(
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/pass-assignment.cjs"
+            "browser/individual-support.cjs"
+            if individual_support
+            else "browser/pass-assignment.cjs"
             if pass_assignment
             else "browser/pass-adjustment.cjs"
             if pass_adjustment
@@ -222,7 +225,9 @@ def run_browser(
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/pass-assignment-checks.json"
+            "browser/individual-support-checks.json"
+            if individual_support
+            else "browser/pass-assignment-checks.json"
             if pass_assignment
             else "browser/pass-adjustment-checks.json"
             if pass_adjustment
@@ -458,7 +463,8 @@ def run_browser(
                     {"stage": safe_stage, "diagnostic": json.loads(diagnostic.group(1))},
                 )
         if (
-            pass_assignment
+            individual_support
+            or pass_assignment
             or pass_adjustment
             or pass_expiration
             or pass_issuance
@@ -479,7 +485,9 @@ def run_browser(
             _qa_write(
                 qa_root()
                 / (
-                    "latest-pass-assignment-failure.json"
+                    "latest-individual-support-failure.json"
+                    if individual_support
+                    else "latest-pass-assignment-failure.json"
                     if pass_assignment
                     else "latest-pass-adjustment-failure.json"
                     if pass_adjustment
@@ -538,7 +546,9 @@ def run_browser(
             "browser": version if re.fullmatch(r"\d+(\.\d+){1,3}", version) else "unknown",
             "scope": "actual trusted HTTPS browser",
             "mode": (
-                "pass-assignment"
+                "individual-support"
+                if individual_support
+                else "pass-assignment"
                 if pass_assignment
                 else "pass-adjustment"
                 if pass_adjustment
@@ -567,7 +577,9 @@ def run_browser(
             "run_id": root.parents[2].name,
         }
         evidence = (
-            "latest-pass-assignment-browser.json"
+            "latest-individual-support-browser.json"
+            if individual_support
+            else "latest-pass-assignment-browser.json"
             if pass_assignment
             else "latest-pass-adjustment-browser.json"
             if pass_adjustment

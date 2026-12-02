@@ -34,7 +34,7 @@ def test_actual27_rows_history_shape_and_lossless28_inverse(
         pytest.raises(ValueError, match="APPLICATION_STARTUP_FAILED"),
         TestClient(create_app(settings)),
     ):
-        pytest.fail("Current28 accepted27")
+        pytest.fail("Current29 accepted27")
     old = archive_backend(tmp_path, PARENT)
     (old / "seed-input.json").write_text(json.dumps({"password": password}))
     (old / "seed-input.json").chmod(0o600)

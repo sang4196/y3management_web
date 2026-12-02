@@ -380,3 +380,109 @@ class AssignmentPort(Protocol):
     def seal(
         self, caller: Caller, result: AssignmentResult, clock: datetime
     ) -> AssignmentResult: ...
+
+
+@dataclass(frozen=True)
+class SupportContext:
+    member_id: UUID
+    member_version: int
+    home_branch_id: UUID
+    active: bool
+
+
+@dataclass(frozen=True)
+class SupportCommand:
+    operation_id: UUID
+    member_id: UUID
+    trainer_id: UUID
+    expected_support_version: int
+    expected_member_version: int
+    desired_granted: bool
+    expected_trainer_version: int | None = None
+
+
+@dataclass(frozen=True)
+class SupportSnapshot:
+    member_id: UUID
+    trainer_id: UUID
+    version: int
+    granted: bool
+    recorded_at: datetime | None
+
+
+@dataclass(frozen=True, repr=False)
+class SupportEntry:
+    support: SupportSnapshot
+    trainer_name: str
+    trainer_active: bool
+    trainer_version: int
+
+
+@dataclass(frozen=True, repr=False)
+class SupportPage:
+    items: tuple[SupportEntry, ...]
+    total: int
+    member_version: int
+
+
+@dataclass(frozen=True, repr=False)
+class SupportDetail:
+    entry: SupportEntry
+    member_version: int
+
+
+@dataclass(frozen=True, repr=False)
+class SupportCandidate:
+    id: UUID
+    name: str
+    version: int
+
+
+@dataclass(frozen=True, repr=False)
+class SupportCandidates:
+    items: tuple[SupportCandidate, ...]
+    total: int
+    member_version: int
+
+
+@dataclass(frozen=True)
+class SupportResult:
+    operation_id: UUID
+    changed: bool
+    committed_support: SupportSnapshot
+    current_support: SupportSnapshot
+
+
+@dataclass(frozen=True)
+class SupportEvent:
+    organization_id: UUID
+    operation_id: UUID
+    member_id: UUID
+    trainer_id: UUID
+    member_version: int
+    management_home: UUID
+    actor_id: UUID
+    actor_role: str
+    actor_branch: UUID | None
+    before_version: int
+    after_version: int
+    before_granted: bool
+    after_granted: bool
+    recorded_at: datetime
+
+
+class SupportPort(Protocol):
+    def operation_member(self, caller: Caller, ident: UUID) -> UUID | None: ...
+    def get(self, caller: Caller, context: SupportContext, trainer: UUID) -> SupportSnapshot: ...
+    def list(
+        self, caller: Caller, context: SupportContext, offset: int, limit: int
+    ) -> tuple[tuple[SupportSnapshot, ...], int]: ...
+    def operation(self, caller: Caller, context: SupportContext, ident: UUID) -> SupportResult: ...
+    def replay(
+        self, caller: Caller, context: SupportContext, command: SupportCommand
+    ) -> SupportResult | None: ...
+    def change(
+        self, caller: Caller, context: SupportContext, command: SupportCommand, trainer_version: int
+    ) -> tuple[SupportResult, SupportEvent | None]: ...
+    def confirm(self, caller: Caller, context: SupportContext, result: SupportResult) -> None: ...
+    def seal(self, caller: Caller, result: SupportResult, clock: datetime) -> SupportResult: ...

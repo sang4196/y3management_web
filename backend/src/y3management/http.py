@@ -33,6 +33,7 @@ from y3management.pt_operations.public import (
     IssueCommand,
     PassStateCommand,
     ProductValues,
+    SupportCommand,
 )
 from y3management.use_cases import Service
 from y3management.workforce.public import (
@@ -100,6 +101,16 @@ class MemberUpdateInput(Input):
     expected_member_version: int = Field(strict=True, ge=1, le=9223372036854775807)
     name: str = Field(strict=True, repr=False)
     phone: str = Field(strict=True, repr=False)
+
+
+class SupportInput(Input):
+    operation_id: UUID
+    expected_support_version: int = Field(strict=True, ge=0, le=9223372036854775807)
+    expected_member_version: int = Field(strict=True, ge=1, le=9223372036854775807)
+    desired_granted: bool = Field(strict=True)
+    expected_trainer_version: int | None = Field(
+        default=None, strict=True, ge=1, le=9223372036854775807
+    )
 
 
 class PassAssignmentInput(Input):
@@ -435,6 +446,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
         if request.url.path.startswith(
             (
                 "/api/v1/admin/pass-assignment-operations",
+                "/api/v1/admin/member-support-operations",
                 "/api/v1/admin/pass-adjustment-operations",
                 "/api/v1/admin/pass-management",
                 "/api/v1/admin/pass-state-operations",
@@ -1585,6 +1597,76 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
         workforce_query(request, set())
         return asdict(
             service(request).pass_operation(read(request), operation, expected_actor=expected_actor)
+        )
+
+    @router.get("/admin/members/{member}/supports")
+    def member_supports(
+        request: Request,
+        member: UUID,
+        expected_actor: ExpectedOperatorActor,
+        offset: int = 0,
+        limit: int = 25,
+    ) -> object:
+        workforce_query(request, {"offset", "limit"})
+        return asdict(
+            service(request).member_supports(
+                read(request), member, offset, limit, expected_actor=expected_actor
+            )
+        )
+
+    @router.get("/admin/members/{member}/support-trainers")
+    def support_candidates(
+        request: Request,
+        member: UUID,
+        expected_actor: ExpectedOperatorActor,
+        offset: int = 0,
+        limit: int = 25,
+    ) -> object:
+        workforce_query(request, {"offset", "limit"})
+        return asdict(
+            service(request).support_candidates(
+                read(request), member, offset, limit, expected_actor=expected_actor
+            )
+        )
+
+    @router.get("/admin/members/{member}/supports/{trainer}")
+    def member_support(
+        request: Request, member: UUID, trainer: UUID, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).member_support(
+                read(request), member, trainer, expected_actor=expected_actor
+            )
+        )
+
+    @router.post("/admin/members/{member}/supports/{trainer}")
+    def change_support(
+        request: Request,
+        member: UUID,
+        trainer: UUID,
+        body: SupportInput,
+        expected_actor: ExpectedOperatorActor,
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).change_support(
+                read(request),
+                request.headers.get("X-CSRF-Token"),
+                SupportCommand(member_id=member, trainer_id=trainer, **body.model_dump()),
+                expected_actor=expected_actor,
+            )
+        )
+
+    @router.get("/admin/member-support-operations/{operation}")
+    def support_operation(
+        request: Request, operation: UUID, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).support_operation(
+                read(request), operation, expected_actor=expected_actor
+            )
         )
 
     @router.get("/admin/members/{member}/passes")
@@ -3900,6 +3982,12 @@ fieldset{min-width:0}
 """
 
 
+MEMBER_STYLE += (
+    "\n#support-list button { display:block; white-space:normal; max-width:100%;"
+    " overflow-wrap:anywhere; margin:4px 0; }\n"
+    "#support-selection,#support-message { overflow-wrap:anywhere; }\n"
+)
+
 MEMBER_PAGE = """<!doctype html>
 <html lang="ko">
 <meta charset="utf-8">
@@ -3954,6 +4042,16 @@ placeholder="010-2000-0000">
 <label>새 담당 Trainer<select id="assignment-trainer"></select></label>
 <button id="assignment-save" type="button">담당 Trainer 변경</button>
 <p id="assignment-message" role="status"></p></section>
+<section id="support-panel" hidden>
+<h2>개별 지원 관리</h2><div id="support-list"></div>
+<button id="support-prev" type="button">이전 지원</button>
+<button id="support-next" type="button">다음 지원</button><p id="support-page"></p>
+<label>활성 Trainer 선택<select id="support-trainer"></select></label>
+<p id="support-selection"></p>
+<button id="support-grant" type="button">개별 지원 지정</button>
+<button id="support-release" type="button">개별 지원 해제</button>
+<p id="support-message" role="status"></p></section>
+<button id="support-uncertain" hidden>지원 결과 불명 확인 후 목록으로</button>
 <button id="assignment-uncertain" hidden>결과 불명 확인 후 회원 새로고침</button>
 <p id="operation">
 </p>
@@ -3975,6 +4073,7 @@ let owner=null,nonce=null,invalid=false,generation=0,selected=null,pending=null;
 let busy=false,ready=false,offset=0,total=0,canState=false,roles=[],homeReady=false;
 let assignmentOffset=0,assignmentTotal=0,assignmentSelected=null,assignmentTrainers=[];
 let assignmentLoading=false,assignmentGeneration=0;
+let supportOffset=0,supportTotal=0,supportSelected=null,supportLoading=false,supportGeneration=0;
 
 function scope(me){return JSON.stringify([me.account_id,me.organization_id,
  me.roles.filter(r=>r.role==='ADMIN'||r.role==='OPERATOR')]);
@@ -3989,7 +4088,8 @@ e.detail=value.detail;
 throw e;
 }return value;
 }
-function clearSelection(){clearAssignments();homeReady=false;$('move-home').replaceChildren();
+function clearSelection(){clearSupports();clearAssignments();homeReady=false;
+ $('move-home').replaceChildren();
  $('home-panel').hidden=true;selected=null;
 ready=false;
 $('form').reset();
@@ -4072,6 +4172,17 @@ $('next').disabled=locked||offset+25>=total;
  $('deactivate').disabled=locked;
 $('reactivate').disabled=locked;
 $('reconcile').disabled=invalid||busy||!pending;
+ $('support-panel').hidden=!selected||!canState;
+ $('support-trainer').disabled=locked||supportLoading||!selected?.active;
+ $('support-grant').disabled=locked||supportLoading||!supportSelected||
+ !selected?.active||!supportSelected.trainer_active;
+ $('support-release').disabled=locked||supportLoading||!supportSelected||
+ supportSelected.support.version===0;
+ $('support-prev').disabled=locked||supportLoading||supportOffset===0;
+ $('support-next').disabled=locked||supportLoading||supportOffset+25>=supportTotal;
+ $('support-uncertain').hidden=pending?.kind!=='support';
+ $('support-uncertain').disabled=invalid||busy;
+ for(const b of $('support-list').querySelectorAll('button'))b.disabled=locked||supportLoading;
  $('assignment-panel').hidden=!selected||!canState;
  $('assignment-save').disabled=locked||assignmentLoading||!assignmentSelected||
  !$('assignment-trainer').value;
@@ -4106,33 +4217,30 @@ $('phone').value=member.values.phone;
  controls();
 return true;
 }
-async function homeCandidates(member,g){homeReady=false;controls();
- if(!canState)return;
- const rows=[];
+function currentMember(member,g){return !invalid&&g===generation&&
+ selected?.id===member.id&&selected.version===member.version;}
+async function homeCandidates(member,g){if(!currentMember(member,g)||!canState)return;
+ homeReady=false;controls();
+ try{const rows=[];
  for(let start=0;;start+=100){
  const page=await api('/members/'+member.id+'/home-candidates?offset='+start+'&limit=100');
- await actor();
- if(g!==generation||selected?.id!==member.id||selected.version!==member.version||invalid)return;
+ await actor();if(!currentMember(member,g))return;
  rows.push(...page);if(page.length<100)break;
  }
  $('move-home').replaceChildren(new Option('목적 Home Branch 선택',''),
  ...rows.map(b=>new Option(b.name+(b.id===member.home_branch_id?' (현재)':''),b.id)));
  homeReady=rows.length>0;controls();
+ }catch(e){if(e.message==='actor'||currentMember(member,g))throw e;}
 }
-async function detail(id){const g=++generation;
-clearSelection();
-controls();
-
- const member=await api('/members/'+id);
-await actor();
-if(g!==generation||invalid)return false;
-
- publish(member);
-await actor();
-await homeCandidates(member,g);
-await assignmentList(member,g);
-controls();
-return true;
+async function detail(id){if(invalid)return false;const g=++generation;
+ clearSelection();controls();
+ try{const member=await api('/members/'+id);await actor();
+ if(g!==generation||invalid)return false;
+ publish(member);await actor();await homeCandidates(member,g);
+ if(!currentMember(member,g))return false;
+ await assignmentList(member,g);await supportList(member,g);controls();
+ return currentMember(member,g);
+ }catch(e){if(e.message==='actor'||(g===generation&&!invalid))throw e;return false;}
 }
 async function list(){const g=++generation;
 clearSelection();
@@ -4181,10 +4289,10 @@ if(page.length<100)break;
 controls();
 }
 function failure(e){if(e.message==='actor')return;
- if(e.status===404&&pending?.kind==='assign'){
+ if(e.status===404&&['assign','support'].includes(pending?.kind)){
  generation++;clearSelection();$('members').replaceChildren();$('home').replaceChildren();
  $('page').textContent='';
- $('message').textContent='담당 변경 결과가 불명확합니다. 현재 권한으로 확인할 수 없습니다.';
+ $('message').textContent='변경 결과가 불명확합니다. 현재 권한으로 확인할 수 없습니다.';
  controls();return;}
 
 
@@ -4203,18 +4311,17 @@ return;
 controls();
 }
 function known(e){return (e.status===409&&
- ['conflict','operation_conflict','version_exhausted','branch_inactive','trainer_inactive','clock_conflict'].includes(e.detail))||
+ ['conflict','operation_conflict','version_exhausted','branch_inactive','trainer_inactive','member_inactive','clock_conflict'].includes(e.detail))||
  (e.status===422&&['invalid_request','Invalid request'].includes(e.detail));
 }
-async function fresh(result){const g=++generation;
-
- const member=await api('/members/'+result.current_member.id);
-await actor();
-if(g!==generation||invalid)return false;
-
+async function fresh(result){if(invalid)return false;const g=++generation;
+ try{const member=await api('/members/'+result.current_member.id);await actor();
+ if(g!==generation||invalid)return false;
  const shown=publish(member);
- if(shown){await homeCandidates(member,g);await assignmentList(member,g);}
- return shown;
+ if(shown){await homeCandidates(member,g);if(!currentMember(member,g))return false;
+ await assignmentList(member,g);await supportList(member,g);}
+ return shown&&currentMember(member,g);
+ }catch(e){if(e.message==='actor'||(g===generation&&!invalid))throw e;return false;}
 }
 async function rejected(original){await actor();
 if(pending!==original||invalid)return;
@@ -4239,7 +4346,8 @@ controls();
 if(!owner||original.stamp!==owner.stamp)throw Error('actor');
 
  let result;
-try{const prefix=original.kind==='assign'?'/pass-assignment-operations/':
+try{const prefix=original.kind==='support'?'/member-support-operations/':
+ original.kind==='assign'?'/pass-assignment-operations/':
  original.kind==='move_home'?'/member-home-operations/':'/member-operations/';
  result=await api(prefix+original.body.operation_id);
 }
@@ -4253,6 +4361,7 @@ return;
  await actor();
 if(pending!==original||invalid)return;
 
+ if(original.kind==='support'){await supportCompleted(original,result);return;}
  if(original.kind==='assign'){await assignmentCompleted(original,result);return;}
  if(original.kind==='move_home'){await moved(original,result);return;}
  if(await fresh(result)){pending=null;
@@ -4332,6 +4441,86 @@ async function submitHome(){if(busy||pending||invalid||!selected||!homeReady)ret
  }catch(e){failure(e);
  }finally{busy=false;controls();}
 }
+function clearSupports(){supportGeneration++;supportOffset=0;supportTotal=0;
+ supportSelected=null;supportLoading=false;$('support-panel').hidden=true;
+ $('support-list').replaceChildren();$('support-trainer').replaceChildren();
+ $('support-selection').textContent='';$('support-page').textContent='';
+ $('support-message').textContent='';}
+function supportCurrent(member,g,request){return !invalid&&g===generation&&
+ request===supportGeneration&&selected?.id===member.id&&selected.version===member.version&&canState;}
+function supportLabel(e){return e.trainer_name+' · '+e.support.trainer_id+
+ ' · '+(e.support.granted?'지원 지정':'지원 해제')+' · v'+e.support.version+
+ (e.trainer_active?'':' · 업무 비활성');}
+async function supportList(member,g){if(invalid||!member||g!==generation||
+ selected?.id!==member.id||selected.version!==member.version||!canState)return;
+ const request=++supportGeneration;supportLoading=true;supportSelected=null;
+ $('support-selection').textContent='';$('support-trainer').replaceChildren();controls();
+ try{const page=await api('/members/'+member.id+'/supports?offset='+supportOffset+'&limit=25');
+ if(!supportCurrent(member,g,request))return;
+ const candidates=[];for(let off=0;;off+=100){
+ const rows=await api('/members/'+member.id+'/support-trainers?offset='+off+'&limit=100');
+ await actor();if(!supportCurrent(member,g,request))return;
+ if(rows.member_version!==member.version)throw Error('current');
+ candidates.push(...rows.items);if(rows.items.length<100||candidates.length>=rows.total)break;}
+ await actor();if(!supportCurrent(member,g,request))return;
+ if(page.member_version!==member.version)throw Error('current');
+ supportTotal=page.total;$('support-list').replaceChildren();
+ for(const entry of page.items){const b=document.createElement('button');
+ b.textContent=supportLabel(entry);
+ b.onclick=()=>supportDetail(entry.support.trainer_id).catch(failure);$('support-list').append(b);}
+ $('support-trainer').replaceChildren(new Option('활성 Trainer 선택',''),
+ ...candidates.map(c=>new Option(c.name+' · '+c.id,c.id)));
+ $('support-page').textContent=String(page.total)+'개 · '+String(supportOffset+1)+'부터';
+ }catch(e){if(e.message==='actor'||supportCurrent(member,g,request))throw e;
+ }finally{if(request===supportGeneration){supportLoading=false;controls();}}}
+async function supportDetail(trainer,force=false){if(!selected||!canState||invalid||
+ (!force&&(busy||pending||supportLoading)))return;
+ const member=selected,g=generation,request=++supportGeneration;supportLoading=true;
+ supportSelected=null;$('support-selection').textContent='';controls();
+ try{const detail=await api('/members/'+member.id+'/supports/'+trainer);await actor();
+ if(!supportCurrent(member,g,request))return;
+ if(detail.member_version!==member.version)throw Error('current');
+ supportSelected=detail.entry;$('support-selection').textContent=supportLabel(detail.entry);
+ }catch(e){if(e.message==='actor'||supportCurrent(member,g,request))throw e;
+ }finally{if(request===supportGeneration){supportLoading=false;controls();}}}
+async function supportCompleted(original,result){await actor();
+ if(pending!==original||invalid)return;
+ if(!await detail(original.id))return;
+ if(canState)await supportDetail(original.trainer_id,true);
+ if(pending!==original||invalid)return;
+ pending=null;$('operation').textContent='';
+ $('message').textContent=result.changed?(result.committed_support.granted?
+ '개별 지원을 지정했습니다.':'개별 지원을 해제했습니다.'):'이미 같은 지원 상태로 변경이 없습니다.';
+ controls();}
+async function submitSupport(granted){if(busy||pending||invalid||!selected||!canState||
+ !supportSelected||supportLoading)return;
+ const member=selected,entry=supportSelected;
+ if(granted&&(!member.active||!entry.trainer_active))return;
+ if(!granted&&entry.support.version===0)return;
+ busy=true;$('message').textContent='';controls();
+ try{await actor();if(invalid||!owner)return;
+ const body={operation_id:crypto.randomUUID(),expected_member_version:member.version,
+ expected_support_version:entry.support.version,desired_granted:granted,
+ expected_trainer_version:granted?entry.trainer_version:null};
+ const original={kind:'support',id:member.id,trainer_id:entry.support.trainer_id,
+ path:'/members/'+member.id+'/supports/'+entry.support.trainer_id,body,stamp:owner.stamp};
+ pending=original;clearSelection();$('members').replaceChildren();$('home').replaceChildren();
+ $('page').textContent='';$('operation').textContent='작업번호: '+body.operation_id;
+ let result;try{result=await api(original.path,body);}
+ catch(e){if(known(e)){await rejected(original);return;}throw e;}
+ await supportCompleted(original,result);
+ }catch(e){failure(e);}finally{busy=false;controls();}}
+$('support-trainer').onchange=()=>{const id=$('support-trainer').value;
+ if(id)supportDetail(id).catch(failure);};
+$('support-grant').onclick=()=>submitSupport(true);
+$('support-release').onclick=()=>submitSupport(false);
+for(const [id,d] of [['support-prev',-25],['support-next',25]])$(id).onclick=()=>{
+ if(busy||pending||invalid||supportLoading||!selected)return;
+ supportOffset=Math.max(0,supportOffset+d);supportList(selected,generation).catch(failure);};
+$('support-uncertain').onclick=async()=>{if(busy||invalid||pending?.kind!=='support')return;
+ busy=true;controls();try{await actor();pending=null;clearSelection();offset=0;await list();
+ $('message').textContent='이전 지원 변경 결과는 불명입니다. 작업번호를 유지합니다.';
+ }catch(e){failure(e);}finally{busy=false;controls();}};
 function clearAssignments(){assignmentGeneration++;assignmentOffset=0;assignmentTotal=0;
  assignmentSelected=null;assignmentTrainers=[];assignmentLoading=false;
  $('assignment-panel').hidden=true;$('assignment-passes').replaceChildren();

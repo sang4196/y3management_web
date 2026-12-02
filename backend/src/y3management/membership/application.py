@@ -356,5 +356,5 @@ class Membership:
         member = self._current(caller, ident, "assign_trainer")
         # Existing relation management does not require active Member/Home.
         return AssignmentMember(
-            member.id, caller.organization_id, member.home_branch_id, member.version
+            member.id, caller.organization_id, member.home_branch_id, member.version, member.active
         )

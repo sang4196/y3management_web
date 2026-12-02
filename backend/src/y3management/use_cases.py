@@ -24,6 +24,7 @@ from y3management.audit.public import (
     PassStateChanged,
     PasswordEmergencyEvent,
     ProductEvent,
+    SupportChanged,
     TrainerHomeEvent,
     TrainerIdentityEvent,
     TrainerRegistered,
@@ -87,6 +88,15 @@ from y3management.pt_operations.public import (
     PassStateResult,
     Product,
     ProductPage,
+    SupportCandidate,
+    SupportCandidates,
+    SupportCommand,
+    SupportContext,
+    SupportDetail,
+    SupportEntry,
+    SupportPage,
+    SupportResult,
+    SupportSnapshot,
 )
 from y3management.uow import UnitOfWork, Work
 from y3management.workforce.public import (
@@ -2388,3 +2398,120 @@ class Service:
             if mutation is not None:
                 w.audit.seal_assignment(a.caller.organization_id, result.operation_id, clock)
             return w.assignments.seal(a.caller, result, clock)
+
+    def _support_context(self, w: Work, caller: Caller, member: UUID) -> SupportContext:
+        fact = w.membership.assignment_member(caller, member)
+        return SupportContext(fact.id, fact.version, fact.home_branch_id, fact.active)
+
+    def _support_entry(self, w: Work, caller: Caller, snapshot: SupportSnapshot) -> SupportEntry:
+        trainer = w.workforce.assignment_trainer(caller, snapshot.trainer_id, require_active=False)
+        return SupportEntry(snapshot, trainer.name, trainer.active, trainer.version)
+
+    def member_supports(
+        self, auth: str | None, member: UUID, offset: int, limit: int, *, expected_actor: UUID
+    ) -> SupportPage:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            context = self._support_context(w, a.caller, member)
+            rows, total = w.supports.list(a.caller, context, offset, limit)
+            result = SupportPage(
+                tuple(self._support_entry(w, a.caller, r) for r in rows),
+                total,
+                context.member_version,
+            )
+            if self._support_context(w, a.caller, member) != context:
+                raise Rejected(409, "conflict")
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def member_support(
+        self, auth: str | None, member: UUID, trainer: UUID, *, expected_actor: UUID
+    ) -> SupportDetail:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            context = self._support_context(w, a.caller, member)
+            # Actual same-org Trainer is required even for a virtual never-granted pair.
+            fact = w.workforce.assignment_trainer(a.caller, trainer, require_active=False)
+            result = SupportDetail(
+                SupportEntry(
+                    w.supports.get(a.caller, context, trainer), fact.name, fact.active, fact.version
+                ),
+                context.member_version,
+            )
+            if self._support_context(w, a.caller, member) != context:
+                raise Rejected(409, "conflict")
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def support_candidates(
+        self, auth: str | None, member: UUID, offset: int, limit: int, *, expected_actor: UUID
+    ) -> SupportCandidates:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            context = self._support_context(w, a.caller, member)
+            page = w.workforce.assignment_candidates(a.caller, offset, limit)
+            result = SupportCandidates(
+                tuple(SupportCandidate(t.id, t.name, t.version) for t in page.items)
+                if context.active
+                else (),
+                page.total if context.active else 0,
+                context.member_version,
+            )
+            if self._support_context(w, a.caller, member) != context:
+                raise Rejected(409, "conflict")
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def support_operation(
+        self, auth: str | None, operation: UUID, *, expected_actor: UUID
+    ) -> SupportResult:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            member = w.supports.operation_member(a.caller, operation)
+            if member is None:
+                raise Rejected(404, "not_found")
+            context = self._support_context(w, a.caller, member)
+            result = w.supports.operation(a.caller, context, operation)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def change_support(
+        self, auth: str | None, nonce: str | None, command: SupportCommand, *, expected_actor: UUID
+    ) -> SupportResult:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            owned = w.supports.operation_member(a.caller, command.operation_id)
+            if owned is not None:
+                context = self._support_context(w, a.caller, owned)
+                result = w.supports.replay(a.caller, context, command)
+                assert result is not None
+                w.roles.confirm_actor(actor, self_change=False)
+                return result
+            # Installation→current Branch→Member→Trainer→pair is the normal command order.
+            context = self._support_context(w, a.caller, command.member_id)
+            trainer = w.workforce.assignment_trainer(
+                a.caller, command.trainer_id, require_active=command.desired_granted
+            )
+            if command.desired_granted and not context.active:
+                raise Rejected(409, "member_inactive")
+            result, mutation = w.supports.change(a.caller, context, command, trainer.version)
+            if mutation is not None:
+                w.audit.append_support(SupportChanged(**asdict(mutation)))
+            if self._support_context(w, a.caller, command.member_id) != context:
+                raise Rejected(409, "conflict")
+            current = w.workforce.assignment_trainer(
+                a.caller, command.trainer_id, require_active=command.desired_granted
+            )
+            if command.desired_granted and current != trainer:
+                raise Rejected(409, "conflict")
+            w.supports.confirm(a.caller, context, result)
+            clock = w.roles.confirm_actor(actor, self_change=False, touch=mutation is not None)
+            if mutation is not None:
+                w.audit.seal_support(a.caller.organization_id, result.operation_id, clock)
+            return w.supports.seal(a.caller, result, clock)
