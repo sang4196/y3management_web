@@ -148,6 +148,7 @@ class PassState:
     version: int
     manual_expired: bool
     recorded_at: datetime
+    balance_version: int = 1
 
 
 @dataclass(frozen=True)
@@ -190,6 +191,9 @@ class PassStateEvent:
     after_expired: bool
     before_recorded_at: datetime
     recorded_at: datetime
+    remaining_snapshot: str
+    balance_version: int
+    remaining_hash: bytes
 
 
 class PassStatePort(Protocol):
@@ -203,3 +207,67 @@ class PassStatePort(Protocol):
     ) -> tuple[PassStateResult, PassStateEvent | None]: ...
     def confirm(self, caller: Caller, result: PassStateResult) -> None: ...
     def seal(self, caller: Caller, result: PassStateResult, clock: datetime) -> PassStateResult: ...
+
+
+@dataclass(frozen=True, repr=False)
+class AdjustmentCommand:
+    operation_id: UUID
+    pass_id: UUID
+    expected_balance_version: int
+    expected_state_version: int
+    delta: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class PassBalance:
+    pass_id: UUID
+    version: int
+    remaining_sessions: str
+    recorded_at: datetime
+
+
+@dataclass(frozen=True)
+class AdjustmentResult:
+    operation_id: UUID
+    changed: bool
+    committed_balance: PassBalance
+    current_state: PassState
+
+
+@dataclass(frozen=True, repr=False)
+class AdjustmentEvent:
+    organization_id: UUID
+    operation_id: UUID
+    pass_id: UUID
+    issued_branch_id: UUID
+    actor_id: UUID
+    actor_role: str
+    actor_branch: UUID | None
+    reason: str
+    before_version: int
+    after_version: int
+    before_remaining: str
+    delta: str
+    after_remaining: str
+    before_hash: bytes
+    delta_hash: bytes
+    after_hash: bytes
+    state_version: int
+    manual_expired: bool
+    state_recorded_at: datetime
+    before_recorded_at: datetime
+    recorded_at: datetime
+
+
+class AdjustmentPort(Protocol):
+    def initialize(self, org: UUID, ident: UUID) -> None: ...
+    def operation(self, caller: Caller, ident: UUID) -> AdjustmentResult: ...
+    def replay(self, caller: Caller, command: AdjustmentCommand) -> AdjustmentResult | None: ...
+    def change(
+        self, caller: Caller, command: AdjustmentCommand, state: PassState
+    ) -> tuple[AdjustmentResult, AdjustmentEvent | None]: ...
+    def confirm(self, caller: Caller, result: AdjustmentResult) -> None: ...
+    def seal(
+        self, caller: Caller, result: AdjustmentResult, clock: datetime
+    ) -> AdjustmentResult: ...

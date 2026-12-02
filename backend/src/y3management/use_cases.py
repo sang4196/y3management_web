@@ -18,6 +18,7 @@ from y3management.audit.public import (
     MemberEvent,
     OperatorAccountEvent,
     OperatorRoleEvent,
+    PassAdjusted,
     PassIssued,
     PassStateChanged,
     PasswordEmergencyEvent,
@@ -67,6 +68,8 @@ from y3management.membership.public import (
 )
 from y3management.organization.public import AssignmentCandidate, Branch, BranchPage
 from y3management.pt_operations.public import (
+    AdjustmentCommand,
+    AdjustmentResult,
     CatalogCommand,
     CatalogResult,
     IssueCommand,
@@ -2158,6 +2161,7 @@ class Service:
             w.audit.seal_pass_issue(a.caller.organization_id, result.operation_id, clock)
             sealed = w.passes.seal(a.caller, result, clock)
             w.pass_states.initialize(a.caller.organization_id, sealed.pass_record.id)
+            w.adjustments.initialize(a.caller.organization_id, sealed.pass_record.id)
             return sealed
 
     def managed_passes(
@@ -2212,3 +2216,39 @@ class Service:
             if mutation is not None:
                 w.audit.seal_pass_state(a.caller.organization_id, result.operation_id, clock)
             return w.pass_states.seal(a.caller, result, clock)
+
+    def adjustment_operation(
+        self, auth: str | None, ident: UUID, *, expected_actor: UUID
+    ) -> AdjustmentResult:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            result = w.adjustments.operation(a.caller, ident)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def adjust_pass(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        command: AdjustmentCommand,
+        *,
+        expected_actor: UUID,
+    ) -> AdjustmentResult:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            replay = w.adjustments.replay(a.caller, command)
+            if replay is not None:
+                w.roles.confirm_actor(actor, self_change=False)
+                return replay
+            state = w.pass_states.get(a.caller, command.pass_id)
+            result, mutation = w.adjustments.change(a.caller, command, state)
+            if mutation is not None:
+                w.audit.append_adjustment(PassAdjusted(**asdict(mutation)))
+            w.adjustments.confirm(a.caller, result)
+            clock = w.roles.confirm_actor(actor, self_change=False, touch=mutation is not None)
+            if mutation is not None:
+                w.audit.seal_adjustment(a.caller.organization_id, result.operation_id, clock)
+            return w.adjustments.seal(a.caller, result, clock)

@@ -21,6 +21,7 @@ from y3management.audit.public import (
     MemberEvent,
     OperatorAccountEvent,
     OperatorRoleEvent,
+    PassAdjusted,
     PassIssued,
     PassStateChanged,
     PasswordEmergencyEvent,
@@ -355,7 +356,9 @@ class Audit:
         )
 
     def append_pass_state(self, event: PassStateChanged) -> None:
-        columns = tuple(asdict(event))
+        values = asdict(event)
+        values["remaining_snapshot"] = Decimal(event.remaining_snapshot)
+        columns = tuple(values)
         self.s.execute(
             text(
                 "INSERT INTO audit_pass_state_events(id,"
@@ -364,13 +367,38 @@ class Audit:
                 + ",".join(":" + c for c in columns)
                 + ")"
             ),
-            {"id": uuid4(), **asdict(event)},
+            {"id": uuid4(), **values},
         )
 
     def seal_pass_state(self, org: UUID, operation: UUID, clock: datetime) -> None:
         self.s.execute(
             text(
                 "UPDATE audit_pass_state_events SET recorded_at=:t WHERE "
+                "organization_id=:o AND operation_id=:i"
+            ),
+            {"o": org, "i": operation, "t": clock},
+        )
+
+    def append_adjustment(self, event: PassAdjusted) -> None:
+        values = asdict(event)
+        for k in ["before_remaining", "delta", "after_remaining"]:
+            values[k] = Decimal(values[k])
+        columns = tuple(values)
+        self.s.execute(
+            text(
+                "INSERT INTO audit_pass_adjustment_events(id,"
+                + ",".join(columns)
+                + ") VALUES(:id,"
+                + ",".join(":" + k for k in columns)
+                + ")"
+            ),
+            {"id": uuid4(), **values},
+        )
+
+    def seal_adjustment(self, org: UUID, operation: UUID, clock: datetime) -> None:
+        self.s.execute(
+            text(
+                "UPDATE audit_pass_adjustment_events SET recorded_at=:t WHERE "
                 "organization_id=:o AND operation_id=:i"
             ),
             {"o": org, "i": operation, "t": clock},

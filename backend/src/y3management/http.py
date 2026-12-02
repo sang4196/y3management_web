@@ -27,6 +27,7 @@ from y3management.iam.public import (
 )
 from y3management.membership.public import MemberCommand, MemberValues
 from y3management.pt_operations.public import (
+    AdjustmentCommand,
     CatalogCommand,
     IssueCommand,
     PassStateCommand,
@@ -98,6 +99,14 @@ class MemberUpdateInput(Input):
     expected_member_version: int = Field(strict=True, ge=1, le=9223372036854775807)
     name: str = Field(strict=True, repr=False)
     phone: str = Field(strict=True, repr=False)
+
+
+class PassAdjustmentInput(Input):
+    operation_id: UUID
+    expected_balance_version: int = Field(strict=True, ge=1, le=9223372036854775807)
+    expected_state_version: int = Field(strict=True, ge=1, le=9223372036854775807)
+    delta: str = Field(strict=True, repr=False)
+    reason: str = Field(strict=True, min_length=1, max_length=200, repr=False)
 
 
 class PassExpirationInput(Input):
@@ -416,6 +425,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
     async def validation_error(request: Request, error: RequestValidationError) -> Response:
         if request.url.path.startswith(
             (
+                "/api/v1/admin/pass-adjustment-operations",
                 "/api/v1/admin/pass-management",
                 "/api/v1/admin/pass-state-operations",
                 "/api/v1/admin/pass-issuance",
@@ -1453,6 +1463,42 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             )
         )
 
+    @router.post("/admin/pass-management/passes/{ident}/adjustments")
+    def adjust_pass(
+        request: Request,
+        ident: UUID,
+        body: PassAdjustmentInput,
+        expected_actor: ExpectedOperatorActor,
+    ) -> object:
+        workforce_query(request, set())
+        auth, nonce = write(request)
+        return asdict(
+            service(request).adjust_pass(
+                auth,
+                nonce,
+                AdjustmentCommand(
+                    body.operation_id,
+                    ident,
+                    body.expected_balance_version,
+                    body.expected_state_version,
+                    body.delta,
+                    body.reason,
+                ),
+                expected_actor=expected_actor,
+            )
+        )
+
+    @router.get("/admin/pass-adjustment-operations/{operation}")
+    def adjustment_operation(
+        request: Request, operation: UUID, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).adjustment_operation(
+                read(request), operation, expected_actor=expected_actor
+            )
+        )
+
     @router.get("/admin/pass-state-operations/{operation}")
     def pass_state_operation(
         request: Request, operation: UUID, expected_actor: ExpectedOperatorActor
@@ -1708,7 +1754,8 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
     @app.get("/pass-management.css")
     def pass_management_style() -> Response:
         return Response(
-            MEMBER_STYLE + "\n#reason{width:100%;max-width:100%;box-sizing:border-box}",
+            MEMBER_STYLE + "\n#reason,#delta{width:100%;max-width:100%;box-sizing:border-box}"
+            "\n#adjust-preview{overflow-wrap:anywhere}",
             media_type="text/css",
         )
 
@@ -1814,7 +1861,7 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             else ""
         )
         if caller.master or caller.branch_id:
-            link += '<a id="pass-management-link" href="/pass-management">이용권 만료 관리</a>'
+            link += '<a id="pass-management-link" href="/pass-management">이용권 만료·횟수 관리</a>'
         return page.replace("<h1>내 계정</h1>", "<h1>내 계정</h1>" + link)
 
     @app.get("/trainer-account.js")
@@ -1973,7 +2020,7 @@ if(identity.roles.some(r=>r.role==='ADMIN'||r.role==='OPERATOR')){
 document.getElementById('pass-management-link')?.remove();
 if(identity.roles.some(r=>r.role==='ADMIN')){
  const management=document.createElement('a');management.id='pass-management-link';
- management.href='/pass-management';management.textContent='이용권 만료 관리';
+ management.href='/pass-management';management.textContent='이용권 만료·횟수 관리';
  out.after(management);}
 const old=document.getElementById('lifecycle-link');if(old)old.remove();
 if(identity.capabilities.includes('accounts:manage')){
@@ -4197,7 +4244,7 @@ PASS_PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>이용권 발급</title><link rel="stylesheet" href="/passes.css">
 <nav><a href="/account">내 계정</a> <a href="/members">회원 관리</a>
-<a id="pass-management-link" href="/pass-management" hidden>이용권 만료 관리</a></nav>
+<a id="pass-management-link" href="/pass-management" hidden>이용권 만료·횟수 관리</a></nav>
 <h1>기본 PT 이용권 발급</h1>
 <label>실제 발급 지점<select id="issued"></select></label>
 <form id="search-form"><label>회원 이름 또는 휴대전화 일부
@@ -4354,11 +4401,10 @@ addEventListener('pagehide',invalidate);actor().then(loadBranches).catch(failure
 
 PASS_STATE_PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>이용권 만료 관리</title><link rel="stylesheet" href="/pass-management.css">
+<title>이용권 상태·횟수 관리</title><link rel="stylesheet" href="/pass-management.css">
 <nav><a href="/account">내 계정</a> <a href="/passes">이용권 발급</a></nav>
-<h1>이용권 만료 관리</h1>
-<p>현재 발급 지점 관리 권한이 있는 이용권의 수동 만료를 처리하거나 해제합니다.
-잔여 횟수는 유지합니다.</p>
+<h1>이용권 상태·횟수 관리</h1>
+<p>현재 발급 지점 관리 권한 안에서 수동 만료·해제와 잔여 횟수 조정을 처리합니다.</p>
 <button id="refresh">목록 새로고침</button>
 <form id="find-form"><label>이용권 식별번호
 <input id="pass-id" maxlength="36" required autocomplete="off"></label>
@@ -4368,6 +4414,9 @@ PASS_STATE_PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <textarea id="reason" maxlength="200" required rows="3"></textarea></label>
 <button id="expire" type="submit">수동 만료</button>
 <button id="release" type="button">만료 해제</button></form>
+<section id="adjust-panel" hidden><label>횟수 증감
+<input id="delta" inputmode="text" autocomplete="off" placeholder="+2 또는 -1"></label>
+<p id="adjust-preview"></p><button id="adjust" type="button">잔여 횟수 조정</button></section>
 <p id="operation"></p><button id="reconcile">저장 결과 확인</button>
 <button id="acknowledge" hidden>결과 불명 확인 후 현재 목록으로</button>
 <p id="message" role="status"></p><script src="/pass-management.js" defer></script></html>"""
@@ -4381,7 +4430,8 @@ const scope=m=>JSON.stringify([m.account_id,m.organization_id,m.roles.filter(r=>
 async function json(r){let v;try{v=await r.json();}catch{throw Error('network');}
  if(!r.ok){const e=Error('request');e.status=r.status;e.detail=v.detail;throw e;}return v;}
 function clear(){selected=null;$('selection').textContent='';
- $('reason').value='';$('pass-id').value='';}
+ $('reason').value='';$('pass-id').value='';$('delta').value='';
+ $('adjust-preview').textContent='';}
 function invalidate(){invalid=true;generation++;owner=null;nonce=null;pending=null;clear();
  $('members').replaceChildren();$('page').textContent='';$('operation').textContent='';
  $('message').textContent='로그인 또는 관리 범위가 변경되었습니다. '+
@@ -4399,10 +4449,11 @@ async function api(path,body){if(!owner||invalid)throw Error('actor');
  {'Content-Type':'application/json','X-CSRF-Token':nonce}:{})},
  ...(body?{body:JSON.stringify(body)}:{})}));}
 function controls(){const locked=invalid||busy||!!pending;
- for(const id of ['refresh','find','pass-id','reason'])$(id).disabled=locked;
+ for(const id of ['refresh','find','pass-id','reason','delta'])$(id).disabled=locked;
  $('prev').disabled=locked||offset===0;$('next').disabled=locked||offset+25>=total;
  $('expire').hidden=!selected||selected.manual_expired;$('release').hidden=!selected||!selected.manual_expired;
  $('expire').disabled=$('release').disabled=locked||!selected;
+ $('adjust-panel').hidden=!selected;$('adjust').disabled=locked||!selected;
  $('reconcile').disabled=invalid||busy||!pending;
  $('acknowledge').hidden=!pending;$('acknowledge').disabled=invalid||busy;
  for(const b of $('members').querySelectorAll('button'))b.disabled=locked;}
@@ -4425,7 +4476,7 @@ function failure(e){if(e.message==='actor')return;
  $('message').textContent=pending?'저장 결과가 불명확합니다. 같은 작업번호로 확인해 주세요.':
  '현재 관리할 수 있는 이용권을 다시 조회해 주세요.';controls();}
 function known(e){return (e.status===409&&['conflict','operation_conflict','version_exhausted',
- 'clock_conflict'].includes(e.detail))||e.status===422;}
+ 'clock_conflict','negative_balance'].includes(e.detail))||e.status===422||e.status===413;}
 async function rejected(original){await actor();if(pending!==original||invalid)return;
  pending=null;$('operation').textContent='';await detail(original.body.pass_id);
  $('message').textContent='변경이 적용되지 않았습니다. 현재 상태와 새 사유를 확인해 주세요.';}
@@ -4433,8 +4484,10 @@ async function complete(original,result){await actor();if(pending!==original||in
  if(!await list())return;
  const fresh=await detail(result.current_state.pass_id);if(!fresh)return;
  pending=null;$('operation').textContent='';
- $('message').textContent=result.changed?'처리했습니다. 잔여 횟수는 유지했습니다.':
- '이미 요청한 상태여서 변경이 없습니다.';
+ const committed=original.kind==='adjust'?result.committed_balance.remaining_sessions:
+ result.committed_state.remaining_sessions;
+ $('message').textContent=(result.changed?'처리했습니다. ':'변경이 없습니다. ')+
+ '당시 잔여 '+committed+'회 · 현재 잔여 '+selected.remaining_sessions+'회';
  controls();}
 async function submit(desired){if(busy||pending||invalid||!selected)return;
  const before=selected,reason=$('reason').value;
@@ -4450,13 +4503,41 @@ async function submit(desired){if(busy||pending||invalid||!selected)return;
  }catch(e){failure(e);}finally{busy=false;controls();}}
 async function reconcile(){if(!pending||busy||invalid)return;const original=pending;
  busy=true;controls();try{await actor();if(owner.stamp!==original.stamp)throw Error('actor');
- let result;try{result=await api('/pass-state-operations/'+original.body.operation_id);}catch(e){
+ let result;try{const path=original.kind==='adjust'?
+ '/pass-adjustment-operations/':'/pass-state-operations/';
+ result=await api(path+original.body.operation_id);}catch(e){
  if(e.status!==404)throw e;
  try{const {pass_id,...body}=original.body;
- result=await api('/pass-management/passes/'+pass_id+'/expiration',body);
+ result=await api('/pass-management/passes/'+pass_id+
+ (original.kind==='adjust'?'/adjustments':'/expiration'),body);
  }catch(retry){if(known(retry)){await rejected(original);return;}throw retry;}}
  await complete(original,result);
  }catch(e){failure(e);}finally{busy=false;controls();}}
+function preview(){if(!selected)return;
+ const raw=$('delta').value.trim();
+ if(!/^[+-]?[0-9]+$/.test(raw)){
+ $('adjust-preview').textContent='정수 증감량을 입력해 주세요.';return;}
+ const next=BigInt(selected.remaining_sessions)+BigInt(raw);
+ $('adjust-preview').textContent=next<0n?'결과 잔여가 음수가 될 수 없습니다.':
+ '조정 후 잔여 '+next.toString()+'회';}
+async function adjust(){if(busy||pending||invalid||!selected)return;
+ const before=selected,reason=$('reason').value,raw=$('delta').value.trim();
+ if(!reason.trim()){$('message').textContent='처리 사유를 입력해 주세요.';return;}
+ if(!/^[+-]?[0-9]+$/.test(raw)){preview();return;}
+ const delta=BigInt(raw).toString();
+ if(BigInt(before.remaining_sessions)+BigInt(delta)<0n){preview();return;}
+ busy=true;controls();try{await actor();
+ const original={kind:'adjust',body:{operation_id:crypto.randomUUID(),
+ pass_id:before.pass_id,expected_balance_version:before.balance_version,expected_state_version:before.version,
+ delta,reason},stamp:owner.stamp};
+ pending=original;clear();$('members').replaceChildren();$('page').textContent='';
+ $('operation').textContent='작업번호: '+original.body.operation_id;
+ let result;try{const {pass_id,...body}=original.body;
+ result=await api('/pass-management/passes/'+pass_id+'/adjustments',body);
+ }catch(e){if(known(e)){await rejected(original);return;}throw e;}
+ await complete(original,result);
+ }catch(e){failure(e);}finally{busy=false;controls();}}
+$('delta').oninput=preview;$('adjust').onclick=adjust;
 $('state-form').onsubmit=e=>{e.preventDefault();submit(true);};
 $('release').onclick=()=>submit(false);$('reconcile').onclick=reconcile;
 $('find-form').onsubmit=e=>{e.preventDefault();if(busy||pending||invalid)return;

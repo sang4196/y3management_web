@@ -1,5 +1,6 @@
 """State history is separate from the original Pass and never changes its balance/relations."""
 
+import hashlib
 from dataclasses import replace
 from datetime import datetime
 from uuid import UUID
@@ -25,8 +26,10 @@ class StateRepository:
     def initialize(self, org: UUID, ident: UUID) -> None:
         self.s.execute(
             text("""INSERT INTO pt_pass_state_versions(organization_id,pass_id,version,
-          manual_expired,kind,recorded_at,origin_issued_at)
-          SELECT organization_id,id,1,false,'issued',issued_at,issued_at FROM pt_passes
+          manual_expired,kind,recorded_at,origin_issued_at,remaining_snapshot,balance_version,remaining_hash)
+          SELECT
+            organization_id,id,1,false,'issued',issued_at,issued_at,initial_remaining_sessions,1,
+          sha256(convert_to(initial_remaining_sessions::text,'UTF8')) FROM pt_passes
           WHERE organization_id=:o AND id=:i"""),
             {"o": org, "i": ident},
         )
@@ -50,7 +53,7 @@ class StateRepository:
     def version(self, org: UUID, ident: UUID, version: int) -> PassState:
         r = self.s.execute(
             text("""SELECT p.id,p.member_id,v.name,p.issued_branch_id,
-          p.initial_remaining_sessions,s.version,s.manual_expired,s.recorded_at
+          trunc(s.remaining_snapshot)::text,s.version,s.manual_expired,s.recorded_at,s.balance_version
           FROM pt_pass_state_versions s JOIN pt_passes p ON
           (p.organization_id,p.id)=(s.organization_id,s.pass_id)
           JOIN pt_product_versions v ON (v.organization_id,v.product_id,v.version)=
@@ -58,7 +61,7 @@ class StateRepository:
           WHERE s.organization_id=:o AND s.pass_id=:i AND s.version=:v"""),
             {"o": org, "i": ident, "v": version},
         ).one()
-        return PassState(r[0], r[1], r[2], r[3], str(r[4]), r[5], r[6], r[7])
+        return PassState(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8])
 
     def get(self, org: UUID, ident: UUID) -> PassState:
         version = self.s.execute(
@@ -70,7 +73,22 @@ class StateRepository:
         ).scalar_one_or_none()
         if version is None:
             raise Rejected(404, "not_found")
-        return self.version(org, ident, version)
+        state = self.version(org, ident, version)
+        balance_version = self.s.execute(
+            text(
+                "SELECT current_version FROM pt_pass_balance_heads WHERE "
+                "organization_id=:o AND pass_id=:i FOR UPDATE"
+            ),
+            {"o": org, "i": ident},
+        ).scalar_one()
+        remaining = self.s.execute(
+            text(
+                "SELECT trunc(remaining)::text FROM pt_pass_balance_versions "
+                "WHERE organization_id=:o AND pass_id=:i AND version=:v"
+            ),
+            {"o": org, "i": ident, "v": balance_version},
+        ).scalar_one()
+        return replace(state, remaining_sessions=remaining, balance_version=balance_version)
 
     def list(self, caller: Caller, offset: int, limit: int) -> PassStatePage:
         args = {
@@ -94,7 +112,8 @@ class StateRepository:
         r = (
             self.s.execute(
                 text(
-                    "SELECT * FROM pt_pass_state_operations WHERE "
+                    "SELECT *,trunc(remaining_snapshot)::text AS snapshot_text "
+                    "FROM pt_pass_state_operations WHERE "
                     "organization_id=:o AND operation_id=:i"
                 ),
                 {"o": org, "i": ident},
@@ -104,7 +123,11 @@ class StateRepository:
         )
         if r is None:
             return None
-        committed = self.version(org, r["pass_id"], r["after_version"])
+        committed = replace(
+            self.version(org, r["pass_id"], r["after_version"]),
+            remaining_sessions=r["snapshot_text"],
+            balance_version=r["balance_version"],
+        )
         return (
             PassStateResult(ident, r["changed"], committed, self.get(org, r["pass_id"])),
             r["actor_id"],
@@ -143,12 +166,17 @@ class StateRepository:
             "t": clock,
             "changed": changed,
             "digest": digest,
+            "quantity": before.remaining_sessions,
+            "balance_version": before.balance_version,
+            "quantity_hash": hashlib.sha256(before.remaining_sessions.encode("ascii")).digest(),
         }
         if changed:
             self.s.execute(
                 text("""INSERT INTO pt_pass_state_versions(organization_id,pass_id,version,
               manual_expired,kind,source_operation_id,before_version,before_expired,before_recorded_at,
-              recorded_at) VALUES(:o,:i,:av,:ae,:kind,:op,:bv,:be,:bt,:at)"""),
+              recorded_at,remaining_snapshot,balance_version,remaining_hash)
+              VALUES(:o,:i,:av,:ae,:kind,:op,:bv,:be,:bt,:at,CAST(:quantity AS
+                numeric),:balance_version,:quantity_hash)"""),
                 args,
             )
             self.s.execute(
@@ -161,8 +189,10 @@ class StateRepository:
         self.s.execute(
             text("""INSERT INTO pt_pass_state_operations(organization_id,operation_id,pass_id,
           issued_branch_id,actor_id,actor_role,actor_branch,kind,reason,before_version,after_version,
-          before_expired,after_expired,before_recorded_at,after_recorded_at,recorded_at,changed,fingerprint)
-          VALUES(:o,:op,:i,:issued,:actor,:role,:branch,:kind,:reason,:bv,:av,:be,:ae,:bt,:at,:t,:changed,:digest)"""),
+          before_expired,after_expired,before_recorded_at,after_recorded_at,recorded_at,changed,fingerprint,
+          remaining_snapshot,balance_version,remaining_hash)
+          VALUES(:o,:op,:i,:issued,:actor,:role,:branch,:kind,:reason,:bv,:av,:be,:ae,:bt,:at,:t,:changed,:digest,
+          CAST(:quantity AS numeric),:balance_version,:quantity_hash)"""),
             args,
         )
         current = self.get(caller.organization_id, c.pass_id)
@@ -183,6 +213,9 @@ class StateRepository:
             c.desired_expired,
             before.recorded_at,
             clock,
+            before.remaining_sessions,
+            before.balance_version,
+            args["quantity_hash"],
         )
         return result, event if changed else None
 

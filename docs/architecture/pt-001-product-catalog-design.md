@@ -149,3 +149,33 @@ Audit는 사유/전후·Actor/Issued Context와 같은 확정 시각에 결속�
 독립 PG는 실제25↔26 smoke1·최초2·교정1·잔여46의 고유50개이며 fast292/정적 검사와 native3(13/16/9)를 통과했다.
 초기 synthetic Scope/login 검사 실패1은 실제 IAM PATCH를 사용하는 테스트1파일만 교정했고 제품 byte는 불변이다.
 전체960 PG 중910개는 미선정이며 기존 경고2건(Starlette httpx TestClient 사용·anyio BlockingPortal alias 폐기 예정)은 남아 있고 원본 DB/운영 검증은 범위 밖이다.
+
+## 2026-12-02 후속 증분 — 수동 잔여 횟수 조정 (로컬 인수)
+
+Parent `6ff07ecd4e4af0891cb97abe9085a200aaf18aa3`, branch `codex/pt-pass-adjustment`.
+[조정 A/B/C](../product/product-decisions.md#review-20261202-pass-adjustment)와 BR-OPS-009/B5/C12/C13를 적용한다.
+현재 Issued Master/BA만, 비활성 발급 지점/사용 가능·소진·수동 만료 Pass도 처리한다. Operator Scope를 합치지 않는다.
+자유 사유는 기존 private trim nonempty 1..200 문자 계약을 재사용한다. signed delta와 전후/Actor/시점·감사를 원자적으로 보존한다.
+결과 음수는 부분 보정 없이 거부하고0은 허용한다. delta0은 최신 balance/state CAS 후 no-op receipt만 남기며 버전/Audit/touch를 만들지 않는다.
+
+별도0027 잔여 head/append version을 두고 DB는 precision 미지정 정수 numeric, API는 canonical signed decimal 문자열,
+UI는 BigInt를 사용한다. JSON number/bigint·Python int 문자열 제한이나 Decimal 기본 연산 정밀도로 수량을 잘라내지 않는다.
+업무상 수량 상한을 추가하지 않으며 기존 공통8192byte 요청 자원 제한은 유지하고 DB 표현 한계의22003은422/전체 rollback으로 처리한다.
+큰 수량을 B-tree에 넣지 않는다. [PG17 내장 SHA-256](https://www.postgresql.org/docs/17/functions-binarystring.html)의
+`trunc(value)::text` commitment를 DB CHECK로 검사하고 작은 typed FK로 before/delta/after·사유/Actor/시점 이력을 결속한다.
+NaN/Infinity/분수·음수 잔여와 nullable Actor alias는 별도 CHECK로 막는다.
+
+원 발급 조건/최초 잔여·만료 플래그/상태 순서·Member/담당·과거 사실을 변경하지 않는다.
+026 만료 version/operation/Audit에 당시 잔여/balance version을 backfill하고 이후 만료/no-op도 그 시점 snapshot에 결속한다.
+만료/조정 committed receipt는 당시 값, 현재 상세/목록만 최신 잔여를 사용한다. UI 대사도 당시/현재 잔여를 구분한다.
+기존 UoW의 설치행→상태 head→잔여 head 잠금·원 Actor/전체명령 UUID·두 현재 version CAS·최초 기한 proof를 재사용한다.
+최종 proof 시각과 typed Audit를 함께 seal하고 현재 Issued 인가로 replay하며 원 명령/수량/시각을 재작성하지 않는다.
+
+실제26 표본의 모든 원래 column/제약을 보존하고 기본 잔여만 손실 없이 제거 가능한 inverse를 검증한다.
+조정 변화나 delta0 receipt가 있으면27→26을 거부한다. 상태 화면의 실제 조정 UI/API로 진입하며 부호 입력 가능한 text 키보드를 사용한다.
+수동 조정 외 실제/늦은 PT·정산·담당 교체/새 상태·자동 만료 해제 및 다른 OPEN/전역 PROPOSED/ADR은 별도다.
+개발자는 정적/로컬 smoke를, 독립 tester는 동결 뒤 실제 PG/native를 수행했다.
+이 수동 횟수 조정 증분을 설계자가 로컬 인수했다.
+독립 PG는 보존35·교정 actual25→head1·잔여19의 고유55개이며 대표2개 반복은 별도로 구분하고, fast314와 새 native17키 보존 결과·만료13/발급16키를 확인했다.
+최초 fixture 기준선 실패1과 데이터가 있는 연속 migration 실패1을 보존했고,027 교정 후 실제25→27/26→27·구행 역변환은 통과했으며55006은 원 로그에서 직접 관측하지 않았다.
+소유 실행 환경 정리를 완료했고 기존 경고2건·전체 PG 전수 미선정 및 원본 DB/운영 검증은 범위 밖이며 다른 Product OPEN/전역 PROPOSED/ADR은 유지한다.

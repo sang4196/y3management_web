@@ -83,6 +83,9 @@ class OperatorAccountEvent:
 
 
 class AuditPort(Protocol):
+    def append_adjustment(self, event: PassAdjusted) -> None: ...
+    def seal_adjustment(self, org: UUID, operation: UUID, clock: datetime) -> None: ...
+
     def append_pass_state(self, event: PassStateChanged) -> None: ...
     def seal_pass_state(self, org: UUID, operation: UUID, clock: datetime) -> None: ...
 
@@ -384,5 +387,33 @@ class PassStateChanged:
     after_version: int
     before_expired: bool
     after_expired: bool
+    before_recorded_at: datetime
+    recorded_at: datetime
+    remaining_snapshot: str
+    balance_version: int
+    remaining_hash: bytes
+
+
+@dataclass(frozen=True, repr=False)
+class PassAdjusted:
+    organization_id: UUID
+    operation_id: UUID
+    pass_id: UUID
+    issued_branch_id: UUID
+    actor_id: UUID
+    actor_role: str
+    actor_branch: UUID | None
+    reason: str
+    before_version: int
+    after_version: int
+    before_remaining: str
+    delta: str
+    after_remaining: str
+    before_hash: bytes
+    delta_hash: bytes
+    after_hash: bytes
+    state_version: int
+    manual_expired: bool
+    state_recorded_at: datetime
     before_recorded_at: datetime
     recorded_at: datetime

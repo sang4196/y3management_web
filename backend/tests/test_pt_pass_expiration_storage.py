@@ -33,7 +33,7 @@ def test_actual25_issued_pass_backfill_and_lossless26_inverse(
         pytest.raises(ValueError, match="APPLICATION_STARTUP_FAILED"),
         TestClient(create_app(settings)),
     ):
-        pytest.fail("Current26 accepted25")
+        pytest.fail("Current27 accepted25")
     old = archive_backend(tmp_path, PARENT)
     (old / "seed-input.json").write_text(json.dumps({"password": password}))
     (old / "seed-input.json").chmod(0o600)

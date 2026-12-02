@@ -53,6 +53,7 @@ def run_browser(
     membership_home: bool = False,
     pass_issuance: bool = False,
     pass_expiration: bool = False,
+    pass_adjustment: bool = False,
     trainer: bool = False,
     trainer_roles: bool = False,
 ) -> None:
@@ -181,7 +182,9 @@ def run_browser(
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/pass-expiration.cjs"
+            "browser/pass-adjustment.cjs"
+            if pass_adjustment
+            else "browser/pass-expiration.cjs"
             if pass_expiration
             else "browser/pass-issuance.cjs"
             if pass_issuance
@@ -216,7 +219,9 @@ def run_browser(
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/pass-expiration-checks.json"
+            "browser/pass-adjustment-checks.json"
+            if pass_adjustment
+            else "browser/pass-expiration-checks.json"
             if pass_expiration
             else "browser/pass-issuance-checks.json"
             if pass_issuance
@@ -448,7 +453,8 @@ def run_browser(
                     {"stage": safe_stage, "diagnostic": json.loads(diagnostic.group(1))},
                 )
         if (
-            pass_expiration
+            pass_adjustment
+            or pass_expiration
             or pass_issuance
             or membership_home
             or membership_scope
@@ -467,7 +473,9 @@ def run_browser(
             _qa_write(
                 qa_root()
                 / (
-                    "latest-pass-expiration-failure.json"
+                    "latest-pass-adjustment-failure.json"
+                    if pass_adjustment
+                    else "latest-pass-expiration-failure.json"
                     if pass_expiration
                     else "latest-pass-issuance-failure.json"
                     if pass_issuance
@@ -522,7 +530,9 @@ def run_browser(
             "browser": version if re.fullmatch(r"\d+(\.\d+){1,3}", version) else "unknown",
             "scope": "actual trusted HTTPS browser",
             "mode": (
-                "pass-expiration"
+                "pass-adjustment"
+                if pass_adjustment
+                else "pass-expiration"
                 if pass_expiration
                 else "pass-issuance"
                 if pass_issuance
@@ -547,7 +557,9 @@ def run_browser(
             "run_id": root.parents[2].name,
         }
         evidence = (
-            "latest-pass-expiration-browser.json"
+            "latest-pass-adjustment-browser.json"
+            if pass_adjustment
+            else "latest-pass-expiration-browser.json"
             if pass_expiration
             else "latest-pass-issuance-browser.json"
             if pass_issuance

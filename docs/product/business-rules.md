@@ -540,6 +540,11 @@ Backend는 지정 요청의 현재 Caller/행위 Scope·실제 Member/Pass 관�
 
 Status: APPROVED
 
+2026-12-02 [A/B/C 모두 1번](product-decisions.md#review-20261202-pass-adjustment): 비활성 Issued Branch의 기존
+Pass도 현재 관할 Master/BA에게 조정을 허용한다. 자유 입력 사유는 필수이고 별도 업무상 증감 상한은 두지 않는다.
+사용 가능·소진·수동 만료 상태와 결과0을 허용하며 결과 음수는 전체 거부한다. 만료 상태/원 발급 조건·횟수·관계/과거 사실은 보존한다.
+
+
 2026-10-12 사용자 확정(이용권 횟수의 수동 조정 권한 질문의 1번): Pass 횟수의 수동 조정은 Master Admin의 Organization 전체 범위 또는 처리 시점 현재 관리 Branch가 해당 Pass의 Issued Branch인 Branch Admin에게 허용한다. 수원 발급/현재 강남 소속 Member의 이용권은 수원 Branch Admin 또는 Master가 조정하며, 강남 Branch Admin은 Member의 현재 소속만을 근거로 조정할 수 없다. 회원 소속이나 담당 Trainer가 바뀌어도 Issued Branch 기준은 유지한다. 이용권 수동 만료/해제와 같은 발급 지점 기준이며 담당 교체의 Member 현재 Home Branch 기준과 구별한다(BR-OPS-004/008/009, PD-007/010, PR-003/030).
 
 Backend는 매 조정 요청에서 검증된 현재 Caller의 관리자 권한/Organization·관리 Branch Scope와 실제 Pass Issued Branch·Pass/Member Organization 관계를 확인한다. 요청의 role/Branch/Pass/Member ID·Member/Trainer Home Branch·현재 담당/개별 지원/Performed Branch·과거 관리 지점/발급 Actor라는 사실만으로 조정 권한을 부여하지 않는다. 관리자 권한 없는 Operator/Trainer는 수동 조정할 수 없고 관리자·Trainer 겸임자는 해당 관리자 Scope로 판단한다. 범위 밖 직접 ID/위조 Scope 요청은 거부한다. 계정 차단·현재 Role/Scope 축소에 대한 기존 서버 인가 원칙을 따르며 과거 조정자라는 이유로 권한을 유지하지 않는다.
@@ -548,7 +553,7 @@ Backend는 매 조정 요청에서 검증된 현재 Caller의 관리자 권한/O
 
 업무 경계: 수동 횟수 조정 권한은 과거 PT 진행 사실의 정정/취소·확정 지급/정산 재계산 권한이 아니다. 실제 PT 취소에 따른 횟수 복원은 기존 Performed Branch 기준의 허용된 수업 취소 업무/조건을 따르는 별도 처리이며 이번 Issued Branch 수동 조정 기준으로 대체하지 않는다. 수동 조정을 이용해 PT 이력을 삭제하거나 과거 지급을 현재 설정으로 재계산하지 않는다. Member/Trainer Home Branch·Pass Issued Branch/Assigned Trainer·발급 당시 Product 가격/총횟수/Payment Type과 보상 설정 접근 제한은 유지한다. 수동 조정 권한만으로 새 Pass 발급/담당 교체·수동 만료 해제나 타 지점 전체 자료 열람 권한을 부여하지 않는다.
 
-남은 결정: 최초 상품 횟수 부여/발급 횟수 초과 추가·C12 음수 잔여 금지/C13 사용 가능·소진·수동 만료의 조정 허용은 해결됐다. 나머지 목적/입력 상한·CANCELLED 등 상태/비활성 지점 결합·복원 연계는 BR-001/002·ARCH-003에 남긴다. 이번 승인은 관리자/지점 기준과 기존 사유/이력 원칙의 적용이며 모든 수량/상태의 조정을 일괄 허용한 것이 아니다. 명령/응답·조정 이력/감사 저장·Application UoW·실패/재시도/중복·동시 수업 차감/복원/만료/권한 변경 경합은 후속 Architecture 설계·검증 대상이다.
+남은 결정: 최초 상품 횟수 부여/발급 횟수 초과 추가·C12 음수 잔여 금지/C13 사용 가능·소진·수동 만료의 조정 허용은 해결됐다. 2026-12-02에 비활성 발급 지점/자유 필수 사유/업무상 상한 없음은 해결됐고 다른 PT/복원·역사 사실 연계는 BR-001/002·ARCH-003에 남긴다. 이번 승인은 관리자/지점 기준과 기존 사유/이력 원칙의 적용이며 모든 수량/상태의 조정을 일괄 허용한 것이 아니다. 명령/응답·조정 이력/감사 저장·Application UoW·실패/재시도/중복·동시 수업 차감/복원/만료/권한 변경 경합은 후속 Architecture 설계·검증 대상이다.
 
 Traceability: PD-007/010; PR-003/009/030; BR-OPS-001/004/008; NFR-001/002/003/004; BR-001/002/007; ARCH-001/003; 2026-10-12 사용자 1번 답변 및 2026-10-11 사용자 일관성 지시.
 
