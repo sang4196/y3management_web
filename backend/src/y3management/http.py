@@ -28,6 +28,7 @@ from y3management.iam.public import (
 from y3management.membership.public import MemberCommand, MemberValues
 from y3management.pt_operations.public import (
     AdjustmentCommand,
+    AssignmentCommand,
     CatalogCommand,
     IssueCommand,
     PassStateCommand,
@@ -99,6 +100,14 @@ class MemberUpdateInput(Input):
     expected_member_version: int = Field(strict=True, ge=1, le=9223372036854775807)
     name: str = Field(strict=True, repr=False)
     phone: str = Field(strict=True, repr=False)
+
+
+class PassAssignmentInput(Input):
+    operation_id: UUID
+    expected_assignment_version: int = Field(strict=True, ge=1, le=9223372036854775807)
+    expected_member_version: int = Field(strict=True, ge=1, le=9223372036854775807)
+    trainer_id: UUID
+    expected_trainer_version: int = Field(strict=True, ge=1, le=9223372036854775807)
 
 
 class PassAdjustmentInput(Input):
@@ -425,6 +434,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
     async def validation_error(request: Request, error: RequestValidationError) -> Response:
         if request.url.path.startswith(
             (
+                "/api/v1/admin/pass-assignment-operations",
                 "/api/v1/admin/pass-adjustment-operations",
                 "/api/v1/admin/pass-management",
                 "/api/v1/admin/pass-state-operations",
@@ -1575,6 +1585,88 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
         workforce_query(request, set())
         return asdict(
             service(request).pass_operation(read(request), operation, expected_actor=expected_actor)
+        )
+
+    @router.get("/admin/members/{member}/passes")
+    def member_passes(
+        request: Request,
+        member: UUID,
+        expected_actor: ExpectedOperatorActor,
+        offset: int = 0,
+        limit: int = 25,
+    ) -> object:
+        workforce_query(request, {"offset", "limit"})
+        return asdict(
+            service(request).member_passes(
+                read(request), member, offset, limit, expected_actor=expected_actor
+            )
+        )
+
+    @router.get("/admin/members/{member}/passes/{ident}")
+    def member_pass(
+        request: Request, member: UUID, ident: UUID, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).member_pass(
+                read(request), member, ident, expected_actor=expected_actor
+            )
+        )
+
+    @router.get("/admin/members/{member}/assignment-trainers")
+    def assignment_candidates(
+        request: Request,
+        member: UUID,
+        expected_actor: ExpectedOperatorActor,
+        offset: int = 0,
+        limit: int = 25,
+    ) -> object:
+        workforce_query(request, {"offset", "limit"})
+        page, version = service(request).assignment_candidates(
+            read(request), member, offset, limit, expected_actor=expected_actor
+        )
+        return {
+            "items": [asdict(t) for t in page.items],
+            "total": page.total,
+            "member_version": version,
+        }
+
+    @router.post("/admin/members/{member}/passes/{ident}/trainer")
+    def assign_trainer(
+        request: Request,
+        member: UUID,
+        ident: UUID,
+        body: PassAssignmentInput,
+        expected_actor: ExpectedOperatorActor,
+    ) -> object:
+        workforce_query(request, set())
+        auth, nonce = write(request)
+        return asdict(
+            service(request).assign_trainer(
+                auth,
+                nonce,
+                AssignmentCommand(
+                    body.operation_id,
+                    member,
+                    ident,
+                    body.expected_assignment_version,
+                    body.expected_member_version,
+                    body.trainer_id,
+                    body.expected_trainer_version,
+                ),
+                expected_actor=expected_actor,
+            )
+        )
+
+    @router.get("/admin/pass-assignment-operations/{operation}")
+    def assignment_operation(
+        request: Request, operation: UUID, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).assignment_operation(
+                read(request), operation, expected_actor=expected_actor
+            )
         )
 
     @router.get("/admin/members/{ident}/home-candidates")
@@ -3802,6 +3894,9 @@ button{padding:8px;margin:4px;white-space:normal;overflow-wrap:anywhere}
 #members button{display:block;width:100%;text-align:left;margin:4px 0}
 p,li,#selection{overflow-wrap:anywhere}
 fieldset{min-width:0}
+
+#assignment-passes button{display:block;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+#assignment-selection,#assignment-message{overflow-wrap:anywhere;min-width:0}
 """
 
 
@@ -3851,6 +3946,15 @@ placeholder="010-2000-0000">
 <label>소속을 변경할 Home Branch<select id="move-home"></select></label>
 <button id="move-home-save" type="button">소속 지점 변경</button>
 </section>
+<section id="assignment-panel" hidden>
+<h2>이용권 담당 관리</h2><div id="assignment-passes"></div>
+<button id="assignment-prev" type="button">이전 이용권</button>
+<button id="assignment-next" type="button">다음 이용권</button><p id="assignment-page"></p>
+<p id="assignment-selection"></p>
+<label>새 담당 Trainer<select id="assignment-trainer"></select></label>
+<button id="assignment-save" type="button">담당 Trainer 변경</button>
+<p id="assignment-message" role="status"></p></section>
+<button id="assignment-uncertain" hidden>결과 불명 확인 후 회원 새로고침</button>
 <p id="operation">
 </p>
 <button id="reconcile">저장 결과 확인</button>
@@ -3869,6 +3973,8 @@ const $=id=>document.getElementById(id);
 let owner=null,nonce=null,invalid=false,generation=0,selected=null,pending=null;
 
 let busy=false,ready=false,offset=0,total=0,canState=false,roles=[],homeReady=false;
+let assignmentOffset=0,assignmentTotal=0,assignmentSelected=null,assignmentTrainers=[];
+let assignmentLoading=false,assignmentGeneration=0;
 
 function scope(me){return JSON.stringify([me.account_id,me.organization_id,
  me.roles.filter(r=>r.role==='ADMIN'||r.role==='OPERATOR')]);
@@ -3883,7 +3989,7 @@ e.detail=value.detail;
 throw e;
 }return value;
 }
-function clearSelection(){homeReady=false;$('move-home').replaceChildren();
+function clearSelection(){clearAssignments();homeReady=false;$('move-home').replaceChildren();
  $('home-panel').hidden=true;selected=null;
 ready=false;
 $('form').reset();
@@ -3966,6 +4072,17 @@ $('next').disabled=locked||offset+25>=total;
  $('deactivate').disabled=locked;
 $('reactivate').disabled=locked;
 $('reconcile').disabled=invalid||busy||!pending;
+ $('assignment-panel').hidden=!selected||!canState;
+ $('assignment-save').disabled=locked||assignmentLoading||!assignmentSelected||
+ !$('assignment-trainer').value;
+ $('assignment-trainer').disabled=locked||assignmentLoading;
+ $('assignment-prev').disabled=locked||assignmentLoading||assignmentOffset===0;
+ $('assignment-next').disabled=locked||assignmentLoading||assignmentOffset+25>=assignmentTotal;
+ $('assignment-uncertain').hidden=pending?.kind!=='assign';
+ $('assignment-uncertain').disabled=invalid||busy;
+ for(const b of $('assignment-passes').querySelectorAll('button'))
+ b.disabled=locked||assignmentLoading;
+
  $('home-uncertain').hidden=pending?.kind!=='move_home';
  $('home-uncertain').disabled=invalid||busy;
 
@@ -4013,6 +4130,7 @@ if(g!==generation||invalid)return false;
  publish(member);
 await actor();
 await homeCandidates(member,g);
+await assignmentList(member,g);
 controls();
 return true;
 }
@@ -4063,7 +4181,16 @@ if(page.length<100)break;
 controls();
 }
 function failure(e){if(e.message==='actor')return;
+ if(e.status===404&&pending?.kind==='assign'){
+ generation++;clearSelection();$('members').replaceChildren();$('home').replaceChildren();
+ $('page').textContent='';
+ $('message').textContent='담당 변경 결과가 불명확합니다. 현재 권한으로 확인할 수 없습니다.';
+ controls();return;}
 
+
+ if(e.status===404&&!pending){generation++;clearSelection();
+ $('members').replaceChildren();$('home').replaceChildren();$('page').textContent='';
+ $('message').textContent='현재 관리할 수 있는 회원 목록을 다시 조회해 주세요.';controls();return;}
  if(e.status===404&&pending?.kind==='move_home'){
  $('message').textContent='저장 결과가 불명확합니다. 현재 권한으로 확인할 수 없습니다. '+
  '현재 관리 목록을 갱신해 주세요.';controls();return;}
@@ -4076,7 +4203,7 @@ return;
 controls();
 }
 function known(e){return (e.status===409&&
- ['conflict','operation_conflict','version_exhausted','branch_inactive'].includes(e.detail))||
+ ['conflict','operation_conflict','version_exhausted','branch_inactive','trainer_inactive','clock_conflict'].includes(e.detail))||
  (e.status===422&&['invalid_request','Invalid request'].includes(e.detail));
 }
 async function fresh(result){const g=++generation;
@@ -4086,7 +4213,7 @@ await actor();
 if(g!==generation||invalid)return false;
 
  const shown=publish(member);
- if(shown)await homeCandidates(member,g);
+ if(shown){await homeCandidates(member,g);await assignmentList(member,g);}
  return shown;
 }
 async function rejected(original){await actor();
@@ -4112,7 +4239,8 @@ controls();
 if(!owner||original.stamp!==owner.stamp)throw Error('actor');
 
  let result;
-try{const prefix=original.kind==='move_home'?'/member-home-operations/':'/member-operations/';
+try{const prefix=original.kind==='assign'?'/pass-assignment-operations/':
+ original.kind==='move_home'?'/member-home-operations/':'/member-operations/';
  result=await api(prefix+original.body.operation_id);
 }
  catch(e){if(e.status!==404)throw e;
@@ -4125,6 +4253,7 @@ return;
  await actor();
 if(pending!==original||invalid)return;
 
+ if(original.kind==='assign'){await assignmentCompleted(original,result);return;}
  if(original.kind==='move_home'){await moved(original,result);return;}
  if(await fresh(result)){pending=null;
 $('operation').textContent='';
@@ -4203,6 +4332,89 @@ async function submitHome(){if(busy||pending||invalid||!selected||!homeReady)ret
  }catch(e){failure(e);
  }finally{busy=false;controls();}
 }
+function clearAssignments(){assignmentGeneration++;assignmentOffset=0;assignmentTotal=0;
+ assignmentSelected=null;assignmentTrainers=[];assignmentLoading=false;
+ $('assignment-panel').hidden=true;$('assignment-passes').replaceChildren();
+ $('assignment-trainer').replaceChildren();$('assignment-selection').textContent='';
+ $('assignment-page').textContent='';$('assignment-message').textContent='';}
+function assignmentLabel(p){return p.assignment.pass_id+' · '+p.product_name+' · '+
+ p.trainer_name+' · '+p.trainer_home_name+(p.trainer_active?'':' (비활성 담당)')+
+ ' · 잔여 '+p.remaining_sessions+'회'+(p.manual_expired?' · 수동 만료':'');}
+async function assignmentList(member,g){
+ if(invalid||!member||g!==generation||selected?.id!==member.id||
+ selected?.version!==member.version||!canState)return;
+ const request=++assignmentGeneration;assignmentLoading=true;assignmentSelected=null;
+ $('assignment-selection').textContent='';$('assignment-trainer').replaceChildren();controls();
+ try{const page=await api('/members/'+member.id+'/passes?offset='+assignmentOffset+'&limit=25');
+ await actor();
+ if(g!==generation||request!==assignmentGeneration||invalid||selected?.id!==member.id)return;
+ if(page.member_version!==member.version){$('assignment-message').textContent=
+ '회원의 현재값을 다시 조회해 주세요.';
+ return;}
+ assignmentTotal=page.total;$('assignment-passes').replaceChildren();
+ for(const p of page.items){const b=document.createElement('button');
+ b.textContent=assignmentLabel(p);
+ b.onclick=()=>assignmentDetail(p.assignment.pass_id).catch(failure);$('assignment-passes').append(b);}
+ $('assignment-page').textContent=String(page.total)+'개 · '+String(assignmentOffset+1)+'부터';
+ }finally{if(request===assignmentGeneration){assignmentLoading=false;controls();}}}
+async function assignmentDetail(id,force=false){if(!selected||!canState||invalid||
+ (!force&&(busy||pending||assignmentLoading)))return;
+ const member=selected,g=generation,request=++assignmentGeneration;
+ assignmentLoading=true;assignmentSelected=null;$('assignment-trainer').replaceChildren();controls();
+ try{const detail=await api('/members/'+member.id+'/passes/'+id);
+ const rows=[];for(let n=0;;n+=100){const page=await api('/members/'+member.id+
+ '/assignment-trainers?offset='+n+'&limit=100');
+ await actor();
+ if(g!==generation||request!==assignmentGeneration||invalid||selected?.id!==member.id)return;
+ rows.push(...page.items);
+ if(page.member_version!==member.version){$('assignment-message').textContent=
+ '회원의 현재값을 다시 조회해 주세요.';
+ return;}
+ if(page.items.length<100||rows.length>=page.total)break;}
+ await actor();
+ if(g!==generation||request!==assignmentGeneration||invalid||selected?.id!==member.id)return;
+ if(detail.member_version!==member.version){$('assignment-message').textContent=
+ '회원의 현재값을 다시 조회해 주세요.';
+ return;}
+ assignmentSelected=detail.pass_record;assignmentTrainers=rows;
+ $('assignment-selection').textContent=assignmentLabel(detail.pass_record)+
+ ' · v'+detail.pass_record.assignment.version;
+ $('assignment-trainer').replaceChildren(new Option('활성 Trainer 선택',''),
+ ...rows.map(t=>new Option(t.name+' · '+t.home_branch_name+' · '+t.id,t.id)));
+ $('assignment-message').textContent='';
+ }finally{if(request===assignmentGeneration){assignmentLoading=false;controls();}}}
+async function assignmentCompleted(original,result){await actor();
+ if(pending!==original||invalid)return;
+ if(!await detail(original.id))return;
+ pending=null;$('operation').textContent='';
+ if(canState)await assignmentDetail(original.pass_id,true);
+ $('message').textContent=result.changed?'담당 Trainer를 변경했습니다.':
+ '이미 같은 담당이어서 변경이 없습니다.';
+ controls();}
+async function submitAssignment(){
+ if(busy||pending||invalid||!selected||!canState||!assignmentSelected)return;
+ const member=selected,pass=assignmentSelected.assignment;
+ const trainer=assignmentTrainers.find(t=>t.id===$('assignment-trainer').value);
+ if(!trainer)return;
+ busy=true;$('message').textContent='';controls();try{await actor();
+ const original={kind:'assign',id:member.id,pass_id:pass.pass_id,
+ path:'/members/'+member.id+'/passes/'+pass.pass_id+'/trainer',stamp:owner.stamp,
+ body:{operation_id:crypto.randomUUID(),expected_assignment_version:pass.version,
+ expected_member_version:member.version,trainer_id:trainer.id,expected_trainer_version:trainer.version}};
+ pending=original;clearSelection();$('members').replaceChildren();$('home').replaceChildren();
+ $('page').textContent='';$('operation').textContent='작업번호: '+original.body.operation_id;
+ let result;try{result=await api(original.path,original.body);}catch(e){
+ if(known(e)){await rejected(original);return;}throw e;}
+ await assignmentCompleted(original,result);
+ }catch(e){failure(e);}finally{busy=false;controls();}}
+$('assignment-trainer').onchange=controls;$('assignment-save').onclick=submitAssignment;
+for(const [id,d] of [['assignment-prev',-25],['assignment-next',25]])$(id).onclick=()=>{
+ if(busy||pending||invalid||assignmentLoading||!selected)return;
+ assignmentOffset=Math.max(0,assignmentOffset+d);assignmentList(selected,generation).catch(failure);};
+$('assignment-uncertain').onclick=async()=>{if(busy||invalid||pending?.kind!=='assign')return;
+ busy=true;controls();try{await actor();pending=null;clearSelection();offset=0;
+ await list();$('message').textContent='이전 담당 변경 결과는 불명입니다. 작업번호를 유지합니다.';
+ }catch(e){failure(e);}finally{busy=false;controls();}};
 $('move-home-save').onclick=submitHome;
 $('home-uncertain').onclick=async()=>{if(busy||invalid||pending?.kind!=='move_home')return;
  const original=pending;busy=true;controls();

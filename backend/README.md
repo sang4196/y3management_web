@@ -659,7 +659,7 @@ Member/기존 Home 비활성에도 이름·전화 수정은 허용하고 각각�
 현재 Actor UUID 헤더와 쓰기의 Origin/CSRF가 필요하며 version CAS·원 Actor/명령 전체의 operation receipt로 결과를 대사한다.
 원래 확정 사실과 fresh 현재값은 다르다. 읽기/no-op/replay는 활동을 갱신하지 않는다.
 
-현재 앱은 정확0027에서만 인증 업무를 실행한다. 원래0001–0022·정책2/target14와 모든 기존 업무 행을 보존한다.
+현재 앱은 정확0028에서만 인증 업무를 실행한다. 원래0001–0022·정책2/target14와 모든 기존 업무 행을 보존한다.
 Membership가 비어 있을 때만22로 lossless inverse를 허용하며 receipt/no-op 등 새 사실도 파괴 downgrade를 막는다.
 검사는 기존 fast와 전용PG fixture를 사용한다. 새 파일은 `test_membership_policy.py`, `test_membership.py`,
 `test_membership_storage.py`, `test_membership_browser.py`이며 native는 기존90초 runner의 독립 Membership/경합/Scope profile이다.
@@ -699,3 +699,13 @@ Trainer 업무 활성은 Home 활성·계정 로그인 가능 여부와 독립�
 결과 음수는 거부하고0을 허용하며 delta0은 no-op다. 비활성 Issued Branch·수동 만료 상태도 허용하고 만료를 해제하지 않는다.
 수량은 정밀 decimal 문자열/DB numeric/UI BigInt이며 별도 업무 상한은 없다. 원 발급 조건/최초 잔여와 과거 만료 영수증의 잔여는 고정이다.
 `/api/v1/admin/pass-adjustment-operations/{uuid}`는 원 명령 결과와 현재 상세를 구분해 대사한다.
+
+
+## 기존 Pass 담당 교체 (0028, 독립 검증 대기)
+
+`/members`의 현재 Home 관리자 화면에서 Pass와 현재 담당을 고르고 업무상 활성 Trainer로 교체한다.
+최소 조회는 `/api/v1/admin/members/{member}/passes`와 `assignment-trainers`, 명령은
+`/api/v1/admin/members/{member}/passes/{pass}/trainer`, 원 Actor 대사는
+`/api/v1/admin/pass-assignment-operations/{operation}`다. 비활성 기존 Member/Home·소진/만료와
+대상 Home/IAM 상태는 독립이며 Issued/Operator scope로 현재 Home 관리자 인가를 대체하지 않는다.
+담당 원본·잔여/만료·과거 업무는 보존하고 추가 필수 사유/과거 PT·지원·정산 기능은 도입하지 않는다.

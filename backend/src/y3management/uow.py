@@ -37,12 +37,20 @@ from y3management.organization.public import OrganizationPort
 from y3management.pt_operations.adjustment_repository import AdjustmentRepository
 from y3management.pt_operations.adjustments import Adjustments
 from y3management.pt_operations.application import Catalog
+from y3management.pt_operations.assignment_repository import AssignmentRepository
+from y3management.pt_operations.assignments import Assignments
 from y3management.pt_operations.infrastructure import Repository as CatalogRepository
 from y3management.pt_operations.pass_repository import PassRepository
 from y3management.pt_operations.pass_state_repository import StateRepository
 from y3management.pt_operations.pass_states import PassStates
 from y3management.pt_operations.passes import Passes
-from y3management.pt_operations.public import AdjustmentPort, CatalogPort, PassPort, PassStatePort
+from y3management.pt_operations.public import (
+    AdjustmentPort,
+    AssignmentPort,
+    CatalogPort,
+    PassPort,
+    PassStatePort,
+)
 from y3management.workforce.application import Workforce
 from y3management.workforce.infrastructure import Repository as WorkforceRepository
 from y3management.workforce.public import WorkforcePort
@@ -65,6 +73,7 @@ class Work:
     passes: PassPort
     pass_states: PassStatePort
     adjustments: AdjustmentPort
+    assignments: AssignmentPort
 
 
 class UnitOfWork:
@@ -112,6 +121,7 @@ class UnitOfWork:
                     Passes(PassRepository(session)),
                     PassStates(StateRepository(session)),
                     Adjustments(AdjustmentRepository(session)),
+                    Assignments(AssignmentRepository(session)),
                 )
                 try:
                     yield work

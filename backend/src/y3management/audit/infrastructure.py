@@ -22,6 +22,7 @@ from y3management.audit.public import (
     OperatorAccountEvent,
     OperatorRoleEvent,
     PassAdjusted,
+    PassAssigned,
     PassIssued,
     PassStateChanged,
     PasswordEmergencyEvent,
@@ -400,6 +401,30 @@ class Audit:
             text(
                 "UPDATE audit_pass_adjustment_events SET recorded_at=:t WHERE "
                 "organization_id=:o AND operation_id=:i"
+            ),
+            {"o": org, "i": operation, "t": clock},
+        )
+
+    def append_assignment(self, event: PassAssigned) -> None:
+        values = asdict(event)
+        columns = tuple(values)
+        self.s.execute(
+            text(
+                "INSERT INTO audit_pass_assignment_events(id,"
+                + ",".join(columns)
+                + ") VALUES(:id,"
+                + ",".join(":" + c for c in columns)
+                + ")"
+            ),
+            {"id": uuid4(), **values},
+        )
+
+    def seal_assignment(self, org: UUID, operation: UUID, clock: datetime) -> None:
+        self.s.execute(
+            text(
+                "UPDATE audit_pass_assignment_events SET recorded_at=:t WHERE organization_id=:o "
+                "AND "
+                "operation_id=:i"
             ),
             {"o": org, "i": operation, "t": clock},
         )

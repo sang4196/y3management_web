@@ -1,0 +1,21 @@
+[
+  "trusted_https",
+  "member_menu",
+  "late_candidates_do_not_restore_selection",
+  "late_home_keeps_new_assignment_selection",
+  "member_pass_current_trainer",
+  "active_candidate_without_account",
+  "mobile_390_long_product",
+  "pending_clears_member_pii",
+  "receipt_recovery_without_new_post",
+  "fresh_detail_and_pass",
+  "original_issue_unchanged",
+  "zero_expired_inactive_member_allowed",
+  "same_trainer_noop",
+  "home_ba_can_manage_other_issued_branch",
+  "home_move_unknown_clears_pii",
+  "home_move_uuid_retained",
+  "explicit_same_uuid_only",
+  "unknown_ack_returns_current_allowed_list",
+  "operator_scope_does_not_manage_assignment"
+]

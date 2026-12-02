@@ -63,6 +63,13 @@ class RegistrationResult:
 
 
 class WorkforcePort(Protocol):
+    def assignment_trainer(
+        self, caller: Caller, ident: UUID, *, require_active: bool
+    ) -> ManagedTrainer: ...
+    def assignment_candidates(
+        self, caller: Caller, offset: int, limit: int
+    ) -> IssueTrainerPage: ...
+
     def issue_trainers(self, caller: Caller, offset: int, limit: int) -> IssueTrainerPage: ...
     def issue_trainer(self, caller: Caller, ident: UUID) -> TrainerIdentityFact: ...
 

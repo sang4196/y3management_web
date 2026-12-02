@@ -19,6 +19,7 @@ from y3management.audit.public import (
     OperatorAccountEvent,
     OperatorRoleEvent,
     PassAdjusted,
+    PassAssigned,
     PassIssued,
     PassStateChanged,
     PasswordEmergencyEvent,
@@ -70,6 +71,12 @@ from y3management.organization.public import AssignmentCandidate, Branch, Branch
 from y3management.pt_operations.public import (
     AdjustmentCommand,
     AdjustmentResult,
+    AssignmentCommand,
+    AssignmentContext,
+    AssignmentPass,
+    AssignmentPassDetail,
+    AssignmentPassPage,
+    AssignmentResult,
     CatalogCommand,
     CatalogResult,
     IssueCommand,
@@ -2162,6 +2169,7 @@ class Service:
             sealed = w.passes.seal(a.caller, result, clock)
             w.pass_states.initialize(a.caller.organization_id, sealed.pass_record.id)
             w.adjustments.initialize(a.caller.organization_id, sealed.pass_record.id)
+            w.assignments.initialize(a.caller.organization_id, sealed.pass_record.id)
             return sealed
 
     def managed_passes(
@@ -2252,3 +2260,131 @@ class Service:
             if mutation is not None:
                 w.audit.seal_adjustment(a.caller.organization_id, result.operation_id, clock)
             return w.adjustments.seal(a.caller, result, clock)
+
+    def _assignment_context(self, w: Work, caller: Caller, member: UUID) -> AssignmentContext:
+        fact = w.membership.assignment_member(caller, member)
+        return AssignmentContext(fact.id, fact.version, fact.home_branch_id)
+
+    def _assignment_label(
+        self, w: Work, caller: Caller, context: AssignmentContext, item: AssignmentPass
+    ) -> AssignmentPass:
+        trainer = w.workforce.assignment_trainer(
+            caller, item.assignment.trainer_id, require_active=False
+        )
+        _, home = w.organization.lock_member_home_pair(
+            caller, context.home_branch_id, trainer.home_branch_id
+        )
+        return replace(
+            item,
+            trainer_name=trainer.name,
+            trainer_home_branch_id=trainer.home_branch_id,
+            trainer_home_name=home.name,
+            trainer_active=trainer.active,
+            trainer_version=trainer.version,
+        )
+
+    def member_passes(
+        self, auth: str | None, member: UUID, offset: int, limit: int, *, expected_actor: UUID
+    ) -> AssignmentPassPage:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            context = self._assignment_context(w, a.caller, member)
+            page = w.assignments.list(a.caller, context, offset, limit)
+            result = replace(
+                page,
+                items=tuple(self._assignment_label(w, a.caller, context, p) for p in page.items),
+            )
+            if self._assignment_context(w, a.caller, member) != context:
+                raise Rejected(409, "conflict")
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def member_pass(
+        self, auth: str | None, member: UUID, ident: UUID, *, expected_actor: UUID
+    ) -> AssignmentPassDetail:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            context = self._assignment_context(w, a.caller, member)
+            result = self._assignment_label(
+                w, a.caller, context, w.assignments.get(a.caller, context, ident)
+            )
+            if self._assignment_context(w, a.caller, member) != context:
+                raise Rejected(409, "conflict")
+            w.roles.confirm_actor(actor, self_change=False)
+            return AssignmentPassDetail(result, context.member_version)
+
+    def assignment_candidates(
+        self, auth: str | None, member: UUID, offset: int, limit: int, *, expected_actor: UUID
+    ) -> tuple[IssueTrainerPage, int]:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            context = self._assignment_context(w, a.caller, member)
+            page = w.workforce.assignment_candidates(a.caller, offset, limit)
+            items = []
+            for t in page.items:
+                _, home = w.organization.lock_member_home_pair(
+                    a.caller, context.home_branch_id, t.home_branch_id
+                )
+                items.append(replace(t, home_branch_name=home.name))
+            if self._assignment_context(w, a.caller, member) != context:
+                raise Rejected(409, "conflict")
+            w.roles.confirm_actor(actor, self_change=False)
+            return replace(page, items=tuple(items)), context.member_version
+
+    def assignment_operation(
+        self, auth: str | None, operation: UUID, *, expected_actor: UUID
+    ) -> AssignmentResult:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            member = w.assignments.operation_member(a.caller, operation)
+            if member is None:
+                raise Rejected(404, "not_found")
+            context = self._assignment_context(w, a.caller, member)
+            result = w.assignments.operation(a.caller, context, operation)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def assign_trainer(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        command: AssignmentCommand,
+        *,
+        expected_actor: UUID,
+    ) -> AssignmentResult:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            owned = w.assignments.operation_member(a.caller, command.operation_id)
+            if owned is not None:
+                context = self._assignment_context(w, a.caller, owned)
+                result = w.assignments.replay(a.caller, context, command)
+                assert result is not None
+                w.roles.confirm_actor(actor, self_change=False)
+                return result
+            context = self._assignment_context(w, a.caller, command.member_id)
+            # Check the real Pass→Member relation before target metadata is consumed.
+            w.assignments.get(a.caller, context, command.pass_id)
+            trainer = w.workforce.assignment_trainer(
+                a.caller, command.trainer_id, require_active=True
+            )
+            result, mutation = w.assignments.change(a.caller, context, command, trainer.version)
+            if mutation is not None:
+                w.audit.append_assignment(PassAssigned(**asdict(mutation)))
+            if self._assignment_context(w, a.caller, command.member_id) != context:
+                raise Rejected(409, "conflict")
+            if (
+                w.workforce.assignment_trainer(a.caller, command.trainer_id, require_active=True)
+                != trainer
+            ):
+                raise Rejected(409, "conflict")
+            w.assignments.confirm(a.caller, context, result)
+            clock = w.roles.confirm_actor(actor, self_change=False, touch=mutation is not None)
+            if mutation is not None:
+                w.audit.seal_assignment(a.caller.organization_id, result.operation_id, clock)
+            return w.assignments.seal(a.caller, result, clock)

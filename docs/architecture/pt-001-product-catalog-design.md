@@ -179,3 +179,28 @@ NaN/Infinity/분수·음수 잔여와 nullable Actor alias는 별도 CHECK로 �
 독립 PG는 보존35·교정 actual25→head1·잔여19의 고유55개이며 대표2개 반복은 별도로 구분하고, fast314와 새 native17키 보존 결과·만료13/발급16키를 확인했다.
 최초 fixture 기준선 실패1과 데이터가 있는 연속 migration 실패1을 보존했고,027 교정 후 실제25→27/26→27·구행 역변환은 통과했으며55006은 원 로그에서 직접 관측하지 않았다.
 소유 실행 환경 정리를 완료했고 기존 경고2건·전체 PG 전수 미선정 및 원본 DB/운영 검증은 범위 밖이며 다른 Product OPEN/전역 PROPOSED/ADR은 유지한다.
+
+
+## 기존 Pass 담당 교체 증분 (0028, 구현·검증 완료·로컬 인수)
+
+BR-OPS-008/U1과 2026-12-02 A-1/B-1을 적용한다. 현재 Member Home의 Master/BA만 최소 Pass/현재 담당과
+같은 조직의 업무상 활성 후보를 조회·교체한다. Issued Branch/Operator scope는 대체 근거가 아니며
+비활성 Member/Home·잔여0·수동 만료 및 대상 Home 비활성/로그인 불가는 각 독립 사실로 유지한다.
+Membership/Workforce 공개 최소 fact와 상위 UoW를 재사용하고 실제 Pass→Member·현재 Home/Trainer,
+Member/assigned/대상 Trainer CAS·원 Actor/UUID 전체 명령·원 세션 기한을 최종 확인한다.
+0028 별도 assigned head/append 이력·typed Audit를 원자 저장하며 최초 담당/발급 원본·잔여 ledger·만료를 보존한다.
+동일 담당은 최신 CAS에서 receipt만 기록하고 version/Audit/touch는 늘리지 않는다. receipt는 원 Actor와
+현재 Member Home 관리자만 대사하며 과거 committed 담당 ID에 현재 담당의 이름/Home을 붙이지 않는다.
+Member 화면에 최소 Pass/담당/후보를 연결한다. ACK 불명은 동일 UUID만 재확인하며 Home 이동 후404는
+옛 개인정보/선택을 비우고 UUID·불명을 유지한다. 명시 확인 후 현재 허용 회원 목록으로 복귀한다.
+원27 행/shape와 25→최신 compound·default-only inverse/receipt 손실 guard를 검증 대상으로 삼는다.
+과거 revision/공통 fixture·운영 DB·과거 PT/지원/Trainer 전체 회원 조회·정산은 이번 범위 밖이다.
+
+로컬 인수 결과: 전체 PG1016개 중 선정65개 고유 노드가 통과했으며, 실제25→28/27→28의
+기존 행·shape 보존과 lossless inverse·손실 guard를 확인했다.
+fast323·Ruff·mypy178·Import Linter10이 통과했고, 담당 교체 native19와 최종 Member Home native14를
+재확인했으며 이전 발급 native16의 통과 범위도 유지한다.
+초기 native의 route.fulfill/unroute 경쟁과 이전 성공문구를 읽은 두 실패는 응답 완료 대기 및 새 저장의
+문구 초기화·응답/현재 담당/상세 버전 확인으로 교정했고, 이후 실제 늦은 Home200 전달 회귀도
+assignmentList의 상태 변경 전 generation·현재 선택 ID/version 확인으로 차단하여 통과했다.
+기존 경고2개는 유지하며 PG951개 미선정 및 원본 DB 적용·운영 검증은 이번 인수 범위 밖이다.

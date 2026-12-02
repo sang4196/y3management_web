@@ -271,3 +271,112 @@ class AdjustmentPort(Protocol):
     def seal(
         self, caller: Caller, result: AdjustmentResult, clock: datetime
     ) -> AdjustmentResult: ...
+
+
+@dataclass(frozen=True)
+class AssignmentContext:
+    member_id: UUID
+    member_version: int
+    home_branch_id: UUID
+
+
+@dataclass(frozen=True)
+class AssignmentCommand:
+    operation_id: UUID
+    member_id: UUID
+    pass_id: UUID
+    expected_assignment_version: int
+    expected_member_version: int
+    trainer_id: UUID
+    expected_trainer_version: int
+
+
+@dataclass(frozen=True)
+class AssignmentSnapshot:
+    pass_id: UUID
+    member_id: UUID
+    trainer_id: UUID
+    version: int
+    recorded_at: datetime
+
+
+@dataclass(frozen=True)
+class AssignmentPass:
+    assignment: AssignmentSnapshot
+    product_name: str
+    remaining_sessions: str
+    manual_expired: bool
+    trainer_name: str = ""
+    trainer_home_branch_id: UUID | None = None
+    trainer_home_name: str = ""
+    trainer_active: bool = False
+    trainer_version: int = 0
+
+
+@dataclass(frozen=True)
+class AssignmentPassPage:
+    items: tuple[AssignmentPass, ...]
+    total: int
+    member_version: int
+
+
+@dataclass(frozen=True)
+class AssignmentPassDetail:
+    pass_record: AssignmentPass
+    member_version: int
+
+
+@dataclass(frozen=True)
+class AssignmentResult:
+    operation_id: UUID
+    changed: bool
+    committed_assignment: AssignmentSnapshot
+    current_assignment: AssignmentSnapshot
+
+
+@dataclass(frozen=True)
+class AssignmentEvent:
+    organization_id: UUID
+    operation_id: UUID
+    pass_id: UUID
+    member_id: UUID
+    member_version: int
+    management_home: UUID
+    actor_id: UUID
+    actor_role: str
+    actor_branch: UUID | None
+    before_version: int
+    after_version: int
+    before_trainer: UUID
+    after_trainer: UUID
+    target_trainer_version: int
+    before_recorded_at: datetime
+    recorded_at: datetime
+
+
+class AssignmentPort(Protocol):
+    def initialize(self, org: UUID, ident: UUID) -> None: ...
+    def operation_member(self, caller: Caller, ident: UUID) -> UUID | None: ...
+    def get(self, caller: Caller, context: AssignmentContext, ident: UUID) -> AssignmentPass: ...
+    def list(
+        self, caller: Caller, context: AssignmentContext, offset: int, limit: int
+    ) -> AssignmentPassPage: ...
+    def operation(
+        self, caller: Caller, context: AssignmentContext, ident: UUID
+    ) -> AssignmentResult: ...
+    def replay(
+        self, caller: Caller, context: AssignmentContext, command: AssignmentCommand
+    ) -> AssignmentResult | None: ...
+    def change(
+        self,
+        caller: Caller,
+        context: AssignmentContext,
+        command: AssignmentCommand,
+        trainer_version: int,
+    ) -> tuple[AssignmentResult, AssignmentEvent | None]: ...
+    def confirm(
+        self, caller: Caller, context: AssignmentContext, result: AssignmentResult
+    ) -> None: ...
+    def seal(
+        self, caller: Caller, result: AssignmentResult, clock: datetime
+    ) -> AssignmentResult: ...

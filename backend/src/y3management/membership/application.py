@@ -12,6 +12,7 @@ from y3management.contracts import Rejected
 from y3management.iam.public import Caller
 from y3management.membership.infrastructure import Repository
 from y3management.membership.public import (
+    AssignmentMember,
     IssueMember,
     IssueMemberPage,
     Member,
@@ -348,3 +349,12 @@ class Membership:
             raise Rejected(422, "invalid_request")
         ids, total = self.repo.issue_search(caller.organization_id, query.strip(), offset, limit)
         return IssueMemberPage(tuple(self.issue_member(caller, branch, i) for i in ids), total)
+
+    def assignment_member(self, caller: Caller, ident: UUID) -> AssignmentMember:
+        if not (caller.master or caller.branch_id is not None):
+            raise Rejected(403, "forbidden")
+        member = self._current(caller, ident, "assign_trainer")
+        # Existing relation management does not require active Member/Home.
+        return AssignmentMember(
+            member.id, caller.organization_id, member.home_branch_id, member.version
+        )

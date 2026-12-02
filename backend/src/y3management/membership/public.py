@@ -87,6 +87,8 @@ class MemberMoveProof:
 
 
 class MembershipPort(Protocol):
+    def assignment_member(self, caller: Caller, ident: UUID) -> AssignmentMember: ...
+
     def issue_search(
         self, caller: Caller, branch: UUID, query: str, offset: int, limit: int
     ) -> IssueMemberPage: ...
@@ -128,3 +130,11 @@ class IssueMember:
 class IssueMemberPage:
     items: tuple[IssueMember, ...]
     total: int
+
+
+@dataclass(frozen=True)
+class AssignmentMember:
+    id: UUID
+    organization_id: UUID
+    home_branch_id: UUID
+    version: int

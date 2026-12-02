@@ -69,7 +69,7 @@ def test_actual26_state_history_backfill_and_lossless27_inverse(
         pytest.raises(ValueError, match="APPLICATION_STARTUP_FAILED"),
         TestClient(create_app(settings)),
     ):
-        pytest.fail("Current27 accepted26")
+        pytest.fail("Current28 accepted26")
     old = archive_backend(tmp_path, PARENT)
     (old / "seed-input.json").write_text(json.dumps({"password": password}))
     (old / "seed-input.json").chmod(0o600)

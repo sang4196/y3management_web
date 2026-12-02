@@ -536,6 +536,12 @@ Backend는 지정 요청의 현재 Caller/행위 Scope·실제 Member/Pass 관�
 2026-10-13 U1=1: 수동 만료된 Pass도 담당 Trainer를 교체할 수 있다. 기존 Master 자기 Organization/각 처리 시점 Member 현재 Home Branch Admin 인가·같은 Organization 실제 활성 Trainer 대상·타 지점 Home 허용·Operator/Trainer 단독 금지와 독립 관리자 겸임 Scope를 유지한다. 현재 만료 상태·Remaining·발급 시각/조건/Issued Branch·과거 실제 수행 Trainer/PT·확정 지급/정산은 보존한다. 자동 만료 해제/잔여 부여·새 Pass 발급·과거 수행/지급 재작성은 하지 않는다. 기존 직접 처리/별도 Master 승인 없음·전후 담당/Actor/Branch Context·시점 감사/이력을 적용하며 추가 필수 사유는 도입하지 않는다. 새 담당의 현재 회원 조회는 BR-OPS-005/M2를 따르고 이전 담당은 다른 유효 현재 관계 없이 일반 조회를 유지하지 않는다. 만료 Pass의 새 수업 사용은 허용하지 않으며 만료 전 실제 본인 수업 지연 등록 예외·기존 만료 해제/횟수 조정의 Issued Branch Scope는 별개다. 다른 상태/역사 사실·최소 계약/경합은 후속이다. [U 승인](product-decisions.md#review-20261013-u-batch); V-122 미구성·미실행.
 
 <a id="br-ops-009"></a>
+2026-12-02 [담당 교체 A-1/B-1](product-decisions.md#review-20261202-pass-trainer-reassignment):
+업무상 활성 대상은 Home 비활성 및 계정 미발급/설정·복구 대기/차단/역할 회수와 독립적으로 지정할 수 있다.
+앞의 대상 Branch/IAM 상태 미결정 문구는 이 조합에 한해 해결됐다. IAM 로그인 허용은 변경하지 않는다.
+비활성 기존 Member/Home·잔여0·수동 만료 Pass도 현재 Member Home 관리자 인가로 관계만 교체하며
+원발급/잔여/만료·이력은 보존하고 새 사유 의무를 추가하지 않는다. 다른 후속 정책/OPEN은 유지한다.
+
 ## BR-OPS-009 — 이용권 횟수 수동 조정의 관리자 범위
 
 Status: APPROVED

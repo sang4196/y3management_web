@@ -273,3 +273,21 @@ class Workforce(BaseSchedules):
             raise Rejected(409, "trainer_inactive")
         # Deliberately no IAM/credential/Trainer Home Branch active predicate.
         return fact
+
+    def assignment_trainer(
+        self, caller: Caller, ident: UUID, *, require_active: bool
+    ) -> ManagedTrainer:
+        if not (caller.master or caller.branch_id is not None):
+            raise Rejected(403, "forbidden")
+        fact = self.lock_identity(caller.organization_id, ident)
+        if require_active and not fact.active:
+            raise Rejected(409, "trainer_inactive")
+        # Business activity is independent of the Trainer Home and IAM login state.
+        return self.repo.get(caller.organization_id, ident)
+
+    def assignment_candidates(self, caller: Caller, offset: int, limit: int) -> IssueTrainerPage:
+        if not (caller.master or caller.branch_id is not None):
+            raise Rejected(403, "forbidden")
+        if offset < 0 or not 1 <= limit <= 100:
+            raise Rejected(422, "invalid_request")
+        return self.repo.issue_trainers(caller.organization_id, offset, limit)
