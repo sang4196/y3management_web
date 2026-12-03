@@ -4529,14 +4529,15 @@ function clearAssignments(){assignmentGeneration++;assignmentOffset=0;assignment
 function assignmentLabel(p){return p.assignment.pass_id+' · '+p.product_name+' · '+
  p.trainer_name+' · '+p.trainer_home_name+(p.trainer_active?'':' (비활성 담당)')+
  ' · 잔여 '+p.remaining_sessions+'회'+(p.manual_expired?' · 수동 만료':'');}
+function assignmentCurrent(member,g,request){return currentMember(member,g)&&
+ request===assignmentGeneration&&canState;}
 async function assignmentList(member,g){
- if(invalid||!member||g!==generation||selected?.id!==member.id||
- selected?.version!==member.version||!canState)return;
+ if(!member||!currentMember(member,g)||!canState)return;
  const request=++assignmentGeneration;assignmentLoading=true;assignmentSelected=null;
  $('assignment-selection').textContent='';$('assignment-trainer').replaceChildren();controls();
  try{const page=await api('/members/'+member.id+'/passes?offset='+assignmentOffset+'&limit=25');
  await actor();
- if(g!==generation||request!==assignmentGeneration||invalid||selected?.id!==member.id)return;
+ if(!assignmentCurrent(member,g,request))return;
  if(page.member_version!==member.version){$('assignment-message').textContent=
  '회원의 현재값을 다시 조회해 주세요.';
  return;}
@@ -4545,23 +4546,25 @@ async function assignmentList(member,g){
  b.textContent=assignmentLabel(p);
  b.onclick=()=>assignmentDetail(p.assignment.pass_id).catch(failure);$('assignment-passes').append(b);}
  $('assignment-page').textContent=String(page.total)+'개 · '+String(assignmentOffset+1)+'부터';
+ }catch(e){if(e.message==='actor'||assignmentCurrent(member,g,request))throw e;
  }finally{if(request===assignmentGeneration){assignmentLoading=false;controls();}}}
 async function assignmentDetail(id,force=false){if(!selected||!canState||invalid||
  (!force&&(busy||pending||assignmentLoading)))return;
  const member=selected,g=generation,request=++assignmentGeneration;
  assignmentLoading=true;assignmentSelected=null;$('assignment-trainer').replaceChildren();controls();
  try{const detail=await api('/members/'+member.id+'/passes/'+id);
+ if(!assignmentCurrent(member,g,request))return;
  const rows=[];for(let n=0;;n+=100){const page=await api('/members/'+member.id+
  '/assignment-trainers?offset='+n+'&limit=100');
  await actor();
- if(g!==generation||request!==assignmentGeneration||invalid||selected?.id!==member.id)return;
+ if(!assignmentCurrent(member,g,request))return;
  rows.push(...page.items);
  if(page.member_version!==member.version){$('assignment-message').textContent=
  '회원의 현재값을 다시 조회해 주세요.';
  return;}
  if(page.items.length<100||rows.length>=page.total)break;}
  await actor();
- if(g!==generation||request!==assignmentGeneration||invalid||selected?.id!==member.id)return;
+ if(!assignmentCurrent(member,g,request))return;
  if(detail.member_version!==member.version){$('assignment-message').textContent=
  '회원의 현재값을 다시 조회해 주세요.';
  return;}
@@ -4571,6 +4574,7 @@ async function assignmentDetail(id,force=false){if(!selected||!canState||invalid
  $('assignment-trainer').replaceChildren(new Option('활성 Trainer 선택',''),
  ...rows.map(t=>new Option(t.name+' · '+t.home_branch_name+' · '+t.id,t.id)));
  $('assignment-message').textContent='';
+ }catch(e){if(e.message==='actor'||assignmentCurrent(member,g,request))throw e;
  }finally{if(request===assignmentGeneration){assignmentLoading=false;controls();}}}
 async function assignmentCompleted(original,result){await actor();
  if(pending!==original||invalid)return;

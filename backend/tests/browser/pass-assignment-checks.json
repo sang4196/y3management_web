@@ -17,5 +17,7 @@
   "home_move_uuid_retained",
   "explicit_same_uuid_only",
   "unknown_ack_returns_current_allowed_list",
-  "operator_scope_does_not_manage_assignment"
+  "operator_scope_does_not_manage_assignment",
+  "stale_assignment_detail_does_not_fetch_candidates",
+  "stale_assignment_candidates_404_keeps_current_member_panels"
 ]

@@ -23,8 +23,9 @@ async function api(route,body,client=p){return client.evaluate(async({route,body
  return {status:r.status,body:r.status===204?{}:await r.json()};},{route,body});}
 const uuid=()=>p.evaluate(()=>crypto.randomUUID());
 async function branch(code){const r=await api('/admin/branches',{code,name:'가상 '+code});if(r.status!==201)throw Error();return r.body.id;}
-async function choose(page,member,pass,trainer){
- await page.locator('#members button').filter({hasText:'가상 교체 회원'}).click();
+const originalMemberName='가상 교체 회원';
+async function choose(page,memberName,pass,trainer){
+ await page.locator('#members button').filter({hasText:memberName}).click();
  await page.locator('#assignment-passes button').filter({hasText:pass}).click();
  await page.locator('#assignment-trainer option[value="'+trainer+'"]').waitFor({state:'attached'});
  await page.locator('#assignment-trainer').selectOption(trainer);
@@ -74,7 +75,7 @@ await p.route(homes,async route=>{
  stage='late-home-fulfill';await route.fulfill({response});homeFinished();
 },{times:1});
 await p.locator('#members button').filter({hasText:'가상 교체 회원'}).click();await homeEntered;
-await choose(p,member,pass,next);
+await choose(p,originalMemberName,pass,next);
 const currentAssignment=await p.locator('#assignment-selection').textContent();
 const currentCandidates=await p.locator('#assignment-trainer option').count();
 const homeDelivered=heldHomeRequest.response();releaseHome();await homeFulfilled;
@@ -105,7 +106,7 @@ stage='zero-expired-inactive';
 let r=await api('/admin/pass-management/passes/'+pass+'/adjustments',{operation_id:await uuid(),expected_balance_version:1,expected_state_version:1,delta:'-5',reason:'가상 소진'});if(r.status!==200)throw Error();
 r=await api('/admin/pass-management/passes/'+pass+'/expiration',{operation_id:await uuid(),expected_state_version:1,desired_expired:true,reason:'가상 만료'});if(r.status!==200)throw Error();
 r=await api('/admin/members/'+member+'/deactivate',{operation_id:await uuid(),expected_member_version:1});if(r.status!==200)throw Error();
-await p.locator('#refresh').click();await choose(p,member,pass,original);
+await p.locator('#refresh').click();await choose(p,originalMemberName,pass,original);
 const reassignment=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith(routePath+'/trainer'));
 await p.locator('#assignment-save').click();
 stage='zero-expired-inactive-response';const saved=await reassignment;
@@ -127,7 +128,7 @@ const complete=ba.waitForResponse(r=>r.url().endsWith('/auth/credentials/complet
 const lookup=await api('/admin/operator-roles/lookup',{login_id:'assign.branch',branch_id:b});
 r=await api('/admin/operator-roles/'+lookup.body.account_id+'/changes',{operation_id:await uuid(),expected_account_version:lookup.body.account_version,
  expected_operator_version:0,branch_id:b,desired_granted:true});if(r.status!==200)throw Error();
-await signin(ba,'assign.branch',cfg.branchPassword);await ba.locator('#members-link').click();await choose(ba,member,pass,next);
+await signin(ba,'assign.branch',cfg.branchPassword);await ba.locator('#members-link').click();await choose(ba,originalMemberName,pass,next);
 checks.home_ba_can_manage_other_issued_branch=await ba.locator('#assignment-panel').isVisible();
 let baCommand,baPosts=0;const countBA=r=>{if(r.method()==='POST'&&r.url().endsWith(routePath+'/trainer'))baPosts++;};ba.on('request',countBA);
 await ba.route(write,async route=>{baCommand=route.request().postDataJSON();const result=await route.fetch();if(result.status()!==200)throw Error();await route.abort('failed');});
@@ -143,7 +144,86 @@ await ba.waitForFunction(()=>document.querySelector('#message').textContent.incl
 checks.unknown_ack_returns_current_allowed_list=await ba.locator('#members button').count()===1&&await ba.locator('#name').inputValue()===''&&await ba.locator('#assignment-panel').isHidden()&&await ba.locator('#operation').textContent().then(t=>t.includes(baCommand.operation_id))&&baPosts===2;
 await ba.locator('#members button').click();await ba.waitForFunction(()=>document.querySelector('#selection').textContent.includes('v3'));
 checks.operator_scope_does_not_manage_assignment=await ba.locator('#assignment-panel').isHidden()&&(await api(routePath,undefined,ba)).status===404&&(await api('/admin/pass-assignment-operations/'+baCommand.operation_id,undefined,ba)).status===404;
-ba.off('request',countBA);await baContext.close();
+ba.off('request',countBA);
+stage='assignment-stale-setup';
+r=await api('/admin/members/'+member+'/home',{operation_id:await uuid(),
+ expected_member_version:3,target_home_branch_id:a});if(r.status!==200)throw Error();
+const newMemberName='가상 현재 교체 회원';
+const second=await api('/admin/members',{operation_id:await uuid(),name:newMemberName,
+ phone:'01020000001',home_branch_id:a});if(second.status!==200)throw Error();
+const currentMemberId=second.body.current_member.id;
+const secondPass=await api('/admin/passes',{operation_id:await uuid(),issued_branch_id:b,
+ expected_branch_version:1,member_id:currentMemberId,expected_member_version:1,
+ trainer_id:original,expected_trainer_version:1,product_id:product.body.current_product.id,
+ expected_product_version:1});if(secondPass.status!==200)throw Error();
+const currentPass=secondPass.body.pass_record.id;
+await ba.locator('#refresh').click();
+await ba.locator('#members button').filter({hasText:newMemberName}).waitFor();
+
+async function holdOldGet(pattern){
+ let receive,release;
+ const routed=new Promise(resolve=>receive=resolve), finished=new Promise(resolve=>release=resolve);
+ releases.push(release);
+ await ba.route(pattern,async route=>{receive(route);await finished;},{times:1});
+ return {routed,release};
+}
+async function deliverOldGet(held,route,response){
+ const observed=route.request().response();
+ await route.fulfill({response});held.release();
+ const delivered=await observed;
+ await ba.waitForLoadState('networkidle');
+ return delivered;
+}
+
+stage='assignment-old-detail-200';
+const detailHold=await holdOldGet('**/api/v1'+routePath);
+const oldCandidatesPath='/admin/members/'+member+'/assignment-trainers?';
+let oldCandidateRequests=0;
+const countOldCandidates=req=>{
+ if(req.method()==='GET'&&req.url().includes(oldCandidatesPath))oldCandidateRequests++;
+};
+ba.on('request',countOldCandidates);
+await ba.locator('#members button').filter({hasText:originalMemberName}).click();
+await ba.locator('#assignment-passes button').filter({hasText:pass}).click();
+const oldDetailRoute=await detailHold.routed;
+const oldDetail=await oldDetailRoute.fetch();
+if(oldDetail.status()!==200)throw Error();
+await choose(ba,newMemberName,currentPass,next);
+const currentDetail=await ba.locator('#assignment-selection').textContent();
+const deliveredDetail=await deliverOldGet(detailHold,oldDetailRoute,oldDetail);
+ba.off('request',countOldCandidates);
+checks.stale_assignment_detail_does_not_fetch_candidates=deliveredDetail?.status()===200&&
+ oldCandidateRequests===0&&currentDetail.includes(currentPass)&&
+ await ba.locator('#assignment-selection').textContent()===currentDetail&&
+ await ba.locator('#assignment-trainer').inputValue()===next&&
+ await ba.locator('#assignment-save').isEnabled();
+
+stage='assignment-old-candidates-404';
+const candidateHold=await holdOldGet('**/api/v1'+oldCandidatesPath+'*');
+await ba.locator('#members button').filter({hasText:originalMemberName}).click();
+await ba.locator('#assignment-passes button').filter({hasText:pass}).click();
+const oldCandidateRoute=await candidateHold.routed;
+r=await api('/admin/members/'+member+'/home',{operation_id:await uuid(),
+ expected_member_version:4,target_home_branch_id:b});if(r.status!==200)throw Error();
+const oldCandidates=await oldCandidateRoute.fetch();
+if(oldCandidates.status()!==404)throw Error();
+await choose(ba,newMemberName,currentPass,next);
+const supportCandidate=ba.locator('#support-trainer option[value="'+next+'"]');
+await supportCandidate.waitFor({state:'attached'});
+await ba.locator('#support-trainer').selectOption(next);
+await ba.waitForFunction(()=>!document.querySelector('#support-grant').disabled);
+const currentAssignmentText=await ba.locator('#assignment-selection').textContent();
+const currentSupportText=await ba.locator('#support-selection').textContent();
+const deliveredCandidates=await deliverOldGet(candidateHold,oldCandidateRoute,oldCandidates);
+checks.stale_assignment_candidates_404_keeps_current_member_panels=deliveredCandidates?.status()===404&&
+ await ba.locator('#name').inputValue()===newMemberName&&
+ await ba.locator('#phone').inputValue()==='01020000001'&&
+ currentAssignmentText.includes(currentPass)&&
+ await ba.locator('#assignment-selection').textContent()===currentAssignmentText&&
+ await ba.locator('#assignment-trainer').inputValue()===next&&await ba.locator('#assignment-save').isEnabled()&&
+ currentSupportText.includes(next)&&await ba.locator('#support-selection').textContent()===currentSupportText&&
+ await ba.locator('#support-trainer').inputValue()===next&&await ba.locator('#support-grant').isEnabled();
+await baContext.close();
 for(const key of required)if(checks[key]!==true)throw Error();
 fs.writeFileSync(path.join(R,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));
 }catch{console.error('WORKFORCE_BROWSER_FAILED stage='+stage);console.error('WORKFORCE_DIAGNOSTIC='+JSON.stringify(checks));process.exitCode=1;}
