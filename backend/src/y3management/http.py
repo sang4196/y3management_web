@@ -310,6 +310,11 @@ class BranchContactEdit(Input):
     )
 
 
+class BranchStateEdit(Input):
+    expected_version: BranchVersion
+    active: bool = Field(strict=True)
+
+
 class Issue(Input):
     login_id: str = Field(min_length=3, max_length=64)
     branch_id: UUID
@@ -894,6 +899,21 @@ def attach(app: FastAPI, settings: Settings) -> None:
             "representative_contact": result.representative_contact,
             "changed": changed,
         }
+
+    @router.post("/admin/branches/{ident}/state")
+    def set_branch_state(
+        request: Request, ident: UUID, body: BranchStateEdit, expected_actor: ExpectedOperatorActor
+    ) -> dict[str, object]:
+        if request.query_params:
+            raise Rejected(422, "invalid_request")
+        active, version, changed = service(request).set_branch_state(
+            *write(request),
+            ident,
+            int(body.expected_version),
+            body.active,
+            expected_actor=expected_actor,
+        )
+        return {"active": active, "version": str(version), "changed": changed}
 
     def issued(result: tuple[Account, Setup]) -> dict[str, object]:
         account, setup = result
@@ -4098,6 +4118,9 @@ BRANCH_PAGE = """<!doctype html>
 <button id="branch-next" type="button" disabled>다음</button>
 <button id="branch-refresh" type="button">목록 새로고침</button>
 <p id="branch-operating-status" role="status"></p>
+<form id="branch-state-form" method="post" hidden>
+<button id="branch-state-save" disabled>운영 상태 변경</button>
+</form>
 <form id="branch-name-form" method="post">
 <fieldset id="branch-fields" disabled>
 <legend>지점명 수정</legend>
@@ -4124,12 +4147,15 @@ BRANCH_SCRIPT = r"""'use strict';
 const $=id=>document.getElementById(id);
 const branchList=$('branch-list'),nameInput=$('branch-name'),message=$('branch-message');
 const contactInput=$('branch-contact'),pageSize=50;
+const stateForm=$('branch-state-form'),stateSave=$('branch-state-save');
 let owner=null,selected=null,generation=0,offset=0,total=0,saving=false,invalid=false;
 
 function controls(){
  const locked=invalid||saving;
  $('branch-fields').disabled=locked||!selected;
  $('branch-contact-fields').disabled=locked||!selected;
+ stateForm.hidden=!owner?.master||typeof selected?.active!=='boolean';
+ stateSave.disabled=locked||stateForm.hidden;
  $('branch-prev').disabled=locked||offset===0;
  $('branch-next').disabled=locked||offset+pageSize>=total;
  $('branch-refresh').disabled=locked;
@@ -4166,7 +4192,8 @@ async function checkActor(){
  if(!stamp||before!==stamp||(owner&&(owner.stamp!==stamp||owner.nonce!==csrf.csrf_token))){
  invalidate();throw Error('actor');
  }
- if(!owner)owner={id:actor.account_id,stamp,nonce:csrf.csrf_token};
+ if(!owner)owner={id:actor.account_id,stamp,nonce:csrf.csrf_token,
+  master:actor.roles.some(role=>role.role==='ADMIN'&&role.scope==='ORGANIZATION')};
  return owner;
 }
 function current(version){return !invalid&&version===generation;}
@@ -4182,8 +4209,9 @@ function publish(branch,changedField){
  selected=branch;$('branch-code').textContent='코드 '+branch.code;
  $('branch-operating-status').textContent=branch.active===true?'운영 중':
   branch.active===false?'운영 중단':'';
- if(changedField!=='contact')nameInput.value=branch.name;
- if(changedField!=='name')contactInput.value=branch.representative_contact??'';
+ stateSave.textContent=branch.active===true?'운영 중단':'운영 재개';
+ if(changedField!=='contact'&&changedField!=='state')nameInput.value=branch.name;
+ if(changedField!=='name'&&changedField!=='state')contactInput.value=branch.representative_contact??'';
  for(const button of branchList.querySelectorAll('button')){
  if(button.dataset.branch===branch.id)button.textContent=label(branch);
  }
@@ -4230,13 +4258,16 @@ async function list(){
 }
 async function save(field){
  if(invalid||saving||!selected)return;
- const editingName=field==='name',name=nameInput.value;
+ const editingName=field==='name',editingState=field==='state',name=nameInput.value;
+ if(editingState&&(!owner?.master||typeof selected.active!=='boolean'))return;
  if(editingName&&(!name||Array.from(name).length>128)){
  message.textContent='지점명은 1자 이상 128자 이하로 입력해 주세요.';return;
  }
  const snapshot=selected,version=generation;
- const values=editingName?{name}:{representative_contact:contactInput.value||null};
- const review=editingName?'현재 지점명을 확인해 주세요.':'현재 대표 연락처를 확인해 주세요.';
+ const values=editingState?{active:!snapshot.active}:
+  editingName?{name}:{representative_contact:contactInput.value||null};
+ const review=editingState?'현재 지점 운영 상태를 확인해 주세요.':
+  editingName?'현재 지점명을 확인해 주세요.':'현재 대표 연락처를 확인해 주세요.';
  saving=true;controls();message.textContent='';
  try{
  const actor=await checkActor();
@@ -4249,14 +4280,20 @@ async function save(field){
  await checkActor();
  if(!current(version))return;
  publish({...snapshot,...result},field);
- if(editingName)message.textContent=result.changed?'지점명을 변경했습니다.':'지점명이 같습니다.';
+ if(editingState){
+  if(!result.changed)message.textContent='운영 상태가 같습니다.';
+  else message.textContent=result.active?'지점 운영을 재개했습니다.':'지점 운영을 중단했습니다.';
+ }
+ else if(editingName)message.textContent=result.changed?
+  '지점명을 변경했습니다.':'지점명이 같습니다.';
  else if(!result.changed)message.textContent='대표 연락처가 같습니다.';
  else message.textContent=result.representative_contact===null?
  '대표 연락처를 비웠습니다.':'대표 연락처를 변경했습니다.';
  }catch(error){
  if(!current(version)||authFailure(error))return;
  if(error.status===422){
- message.textContent=editingName?'지점명과 입력값을 확인해 주세요.':
+ message.textContent=editingState?'지점 목록을 다시 불러온 뒤 운영 상태를 확인해 주세요.':
+  editingName?'지점명과 입력값을 확인해 주세요.':
  '국내 일반전화, 010 휴대전화 또는 전국 대표번호 형식을 확인해 주세요.';
  return;
  }
@@ -4280,6 +4317,7 @@ $('branch-next').onclick=()=>{if(!saving&&offset+pageSize<total){offset+=pageSiz
 $('branch-refresh').onclick=()=>list();
 $('branch-name-form').onsubmit=event=>{event.preventDefault();void save('name');};
 $('branch-contact-form').onsubmit=event=>{event.preventDefault();void save('contact');};
+stateForm.onsubmit=event=>{event.preventDefault();void save('state');};
 void list();
 })();
 """

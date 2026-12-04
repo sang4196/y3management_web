@@ -718,6 +718,11 @@ Required timing: 기존 Pass 적용 정책 결정 완료. 발급 시 상품 조�
 <a id="mb-001"></a>
 ## MB-001. Branch / Trainer
 
+2026-12-05 [C1 승인](product-decisions.md#review-20261205-branch-operating-and-trainer-member):
+Trainer의 회원 목록·검색·직접 상세는 비활성 Member의 이름·전체 전화번호를 제공하지 않는다.
+재활성화 뒤 현재 유효 담당/개별 지원 관계 및 인증·업무상 활성 조건과 별도 겸임 관리자 권한은 기존 정책을 따른다.
+이 승인 범위의 비활성 회원 개인정보 게이트는 해결됐다. 그 밖의 미결정 항목은 아래와 같다.
+
 Question / TODO: Trainer 과거 Home 이력 오류의 구체 정정 범위/현재 Home 영향·역사 사실 확인 불가/충돌·분류 전환/역사 보상 설정 확인·영향 건 식별/완료 증거 및 전화번호 형식/정규화·중복/공개·다른 상태/최소 계약을 구체화한다. V1 Master Organization 전용/사유·원래 이력 보존에 이어 W1 같은 PT/Pass 차감 유지·일반 최초 기록 생성 시점 설정/기존 소비 Pass 조건·지원 관리자 수동 추가실적과 W2 해당 Trainer·월 영향 정정 완료 후 확정/재확정이 해결됐다. 소속 정정만으로 과거 PT/지급/정산을 자동 변경하지 않고 기존 권한·해제/정정/같은 월 재확정·이전본 보존을 유지한다. U/R/Q/P/O/M2의 만료 담당 교체/조회·전화 필수/초기 보상·전체 적격 Pass/지원/현재 Home 인가/실제 당시 Home·Performed 구분도 유지한다. 승인된 허용/방식·지급 시점을 재질문하지 않는다.
 
 Status: OPEN
@@ -1201,7 +1206,12 @@ Required timing: Branch 수명·비활성화 상세 설계 확정 전
 
 2026-10-12 G1–G5 모두 1번 승인: 유효 계정/역할의 기존 로그인·조회, 비활성화 전 실제 수업의 기존 권한별 누락 등록/정정/취소, 다른 활성 지점에서의 기존 Pass 사용 및 비활성 Home Branch Member/활성 Trainer의 허용된 수업, 활성 지점으로의 기존 권한별 소속 이동을 허용한다. 출발/발급/Home Branch를 먼저 재활성화하거나 옮기도록 요구하지 않는다. Member 이동은 Master/변경 전 현재 Home Branch 관리 Branch Admin, Trainer·Operator 이동은 Master만 가능하다. PT 업무의 실제 Performed Branch 인가와 정산 현재 Trainer Home Branch 인가는 구분하고 확정 월은 기존 해제/재확정·사유/이전본 보존을 따른다. 유효하지 않은 인증/Trainer 상태·회수 역할을 복원하거나 과거 보상/비용 귀속을 변경하지 않는다. [2026-10-12 G 일괄 승인](product-decisions.md#review-20261012-g-batch).
 
-남은 게이트: 지점 재활성화의 상세 절차·실제 운영/소속/담당/수행 사실 확인 불가/정정, 미결정 신규 배정/다른 상태 조합·현재 요청/상태 변경 순서와 공개 계약/저장/UoW·잠금/경합이다. G1–G5 정책을 다시 OPEN으로 취급하지 않으며 MB-008 전체는 나머지 상세 때문에 OPEN을 유지한다.
+2026-12-05 [A1/B1 승인](product-decisions.md#review-20261205-branch-operating-and-trainer-member):
+휴점 지점의 지점장 신규 발급·실제 이동 목적지를 차단하고 기존 유효 지점장 로그인·조회는 유지한다.
+같은 Organization의 Master가 v1에서 현재 운영을 명시적으로 재개할 수 있다.
+
+남은 게이트: 실제 운영/소속/담당/수행 사실 확인 불가·정정, 다른 미결정 신규 배정/상태 조합 및
+후속 PT·정산의 공개 계약과 현재 업무 경합이다. 승인된 A1/B1과 B6/G1–G5를 다시 OPEN으로 취급하지 않는다.
 
 2026-10-12 J 일괄 승인 반영: J2/J3의 Member 자체 상태와 Branch 자체 상태를 구별한다. G4 Home Branch 비활성 회원의 타 활성 지점 이용은 Member 자체도 활성이고 기존 PT 조건을 만족할 때 유지한다. Member 재활성화만으로 Branch/Trainer/Pass 상태를 복귀하지 않으며 나머지 Branch 재활성/역사 사실/다른 상태·경합 계약은 후속이다. [2026-10-12 J 일괄 승인](product-decisions.md#review-20261012-j-batch). 이 복합 OPEN의 나머지 항목은 유지한다.
 

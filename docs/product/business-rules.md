@@ -439,6 +439,11 @@ U1 조회 관계 후속: 수동 만료 Pass 담당도 BR-OPS-008의 기존 Membe
 유지된 관계와 실제 접근 적격을 구분하고 해제 관계/계정·역할 자동 복구는 하지 않는다.
 앞의 지원 대상 상태/관계 수명 미결정 문구는 이 범위에 한해 대체한다. O2/P1/P2의 후속 업무·과거 사실 규칙은 유지한다.
 
+2026-12-05 [C1 승인](product-decisions.md#review-20261205-branch-operating-and-trainer-member):
+비활성 Member의 이름과 전체 전화번호는 현재 담당 또는 개별 지원 관계가 있어도 Trainer 권한으로
+목록·검색·직접 상세에서 읽을 수 없다. Member 재활성화 이후 조회 요청마다 현재 유효 인증·Trainer 역할·
+업무 활성과 현재 담당/개별 지원 관계를 다시 확인한다. 관계 유지·해제 및 별도 관리자 권한은 기존 정책을 따른다.
+
 <a id="br-ops-006"></a>
 ## BR-OPS-006 — 회원 전화번호 필수 입력
 
@@ -802,6 +807,12 @@ Backend는 현재 검증된 Caller 역할/Organization·관리 Branch와 실제 
 - G5: 비활성 출발 지점에서 같은 Organization의 활성 지점으로 명시적인 소속 이동을 허용한다. Member는 Master 또는 변경 전 현재 Home Branch 관리 Branch Admin, Trainer Home Branch·Operator 업무 Branch는 Master만 가능하다. 출발 지점 재활성화 없이 기존 즉시 적용/실패 보존·감사·독립 역할/담당/지원/Pass/과거 지급·정산 보존을 적용한다. 과거 소속/수행 지점·비용 귀속을 소급 변경하거나 계정/Trainer 상태·회수 역할을 복구하지 않는다.
 
 수용 사례(문서): 수원점 비활성화 후 기존 수원 발급 Pass 잔여 5회로 강남점에서 허용된 수업을 수행하면 Issued Branch는 수원/Remaining은 4회다. 활성인 수원 Home Trainer가 강남에서 수업하면 기존 지원 보상 규칙을 따른다. 수원점의 비활성화 전 누락 수업은 기존 권한/실제 시점·Pass·정산 조건으로 처리하지만 비활성 기간의 새 수원 수업은 거부한다. 수원 관리 Branch Admin은 현재 수원 Home Member를 활성 강남으로 옮길 수 있고, Trainer/Operator 소속 이동은 Master에게만 허용한다. [2026-10-12 G 일괄 승인](product-decisions.md#review-20261012-g-batch). V-85–89는 미구성·미실행 후속 검증 계획이다.
+
+2026-12-05 [A1/B1 승인](product-decisions.md#review-20261205-branch-operating-and-trainer-member):
+비활성 지점을 대상으로 지점장 최초 발급 또는 실제 관리 지점 이동을 허용하지 않는다.
+G1의 유효한 현재 지점장 로그인·범위 내 조회를 유지한다. Master는 v1에서 자기 Organization 지점의 운영을
+명시적으로 재개할 수 있다. 운영 상태 전환으로 계정·역할·소속·발급/실제 수행 지점·Pass/잔여·과거 감사나
+정산 관계를 바꾸지 않는다. 과거 운영 사실 확인·정정과 다른 미확정 업무는 기존 OPEN에서 다룬다.
 
 <a id="br-ops-017"></a>
 ## BR-OPS-017 — Organization 공통 업무 시간대

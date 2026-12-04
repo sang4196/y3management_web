@@ -108,7 +108,20 @@ class BranchNameChanged:
     after_version: int
 
 
+@dataclass(frozen=True)
+class BranchStateChanged:
+    organization_id: UUID
+    branch_id: UUID
+    actor_id: UUID
+    before_active: bool
+    after_active: bool
+    before_version: int
+    after_version: int
+
+
 class AuditPort(Protocol):
+    def append_branch_state(self, event: BranchStateChanged) -> None: ...
+
     def append_branch_contact(self, event: BranchContactChanged) -> None: ...
 
     def append_branch_name(self, event: BranchNameChanged) -> None: ...

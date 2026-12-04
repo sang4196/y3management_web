@@ -209,6 +209,46 @@ let stage='browser-start',browser,releaseHeld;
   await admin.locator('#branch-list button').count()===1&&own.status()===200&&
   own.request().postDataJSON().expected_version==='5'&&(await own.json()).version==='6'&&
   await number(admin).inputValue()==='1600-0000';
+ stage='branch-operating-stop';
+ await select(master,branch,'1600-0000');
+ const statePath=branchPath(branch,'state');
+ const stateAction=master.locator('#branch-state-save');
+ const stateResult=()=>master.waitForResponse(response=>response.request().method()==='POST'&&
+  response.url().endsWith(statePath));
+ await master.locator('#branch-name').fill('아직 저장하지 않은 이름');
+ await number(master).fill('01000000000');
+ if(await stateAction.textContent()!=='운영 중단')throw Error();
+ const stopping=stateResult();
+ await stateAction.click();
+ const stopped=await stopping,stopBody=await stopped.json();
+ await waitMessage(master,'지점 운영을 중단했습니다.');
+ checks.operating_stop_updates_only_state=stopped.status()===200&&stopBody.active===false&&
+  stopped.request().postDataJSON().expected_version==='6'&&stopBody.version==='7'&&
+  stopBody.changed===true&&await status(master).textContent()==='운영 중단'&&
+  await master.locator('#branch-name').inputValue()==='아직 저장하지 않은 이름'&&
+  await number(master).inputValue()==='01000000000';
+
+ stage='branch-operating-paused-scope';
+ await admin.locator('#branch-refresh').click();
+ await select(admin,branch,'1600-0000');
+ const deniedState=await api(admin,statePath,{expected_version:'7',active:true});
+ const deniedIssue=await api(master,'/admin/accounts',{login_id:'contact.paused.admin',branch_id:branch});
+ checks.paused_admin_can_read_without_changing_state=await status(admin).textContent()==='운영 중단'&&
+  !(await admin.locator('#branch-state-save').isVisible())&&await number(admin).isEnabled()&&
+  deniedState.status===403&&deniedIssue.status===409&&deniedIssue.body.detail==='branch_inactive';
+
+ stage='branch-operating-resume';
+ if(await stateAction.textContent()!=='운영 재개')throw Error();
+ const resuming=stateResult();
+ await stateAction.click();
+ const resumed=await resuming,resumeBody=await resumed.json();
+ await waitMessage(master,'지점 운영을 재개했습니다.');
+ const resumedProfile=await api(master,branchPath(branch,'profile'));
+ checks.operating_resume_preserves_committed_fields=resumed.status()===200&&resumeBody.active===true&&
+  resumed.request().postDataJSON().expected_version==='7'&&resumeBody.version==='8'&&
+  await status(master).textContent()==='운영 중'&&resumedProfile.body.active===true&&
+  resumedProfile.body.name==='가상 새 지점명'&&resumedProfile.body.representative_contact==='1600-0000';
+
  await adminContext.close();await masterContext.close();
  for(const name of required)if(checks[name]!==true)throw Error();
  fs.writeFileSync(path.join(root,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));

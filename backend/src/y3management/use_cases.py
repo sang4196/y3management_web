@@ -13,6 +13,7 @@ from y3management.audit.public import (
     BaseScheduleEvent,
     BranchContactChanged,
     BranchNameChanged,
+    BranchStateChanged,
     CompensationEvent,
     CompensationHistoryPage,
     Event,
@@ -475,6 +476,40 @@ class Service:
             w.roles.confirm_actor(actor, self_change=False, touch=changed)
             return result, changed
 
+    def set_branch_state(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        ident: UUID,
+        expected_version: int,
+        active: bool,
+        *,
+        expected_actor: UUID,
+    ) -> tuple[bool, int, bool]:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            before, result = w.organization.set_branch_state(
+                caller, ident, expected_version, active
+            )
+            changed = before.version != result.version
+            if changed:
+                w.audit.append_branch_state(
+                    BranchStateChanged(
+                        caller.organization_id,
+                        ident,
+                        caller.account_id,
+                        before.active,
+                        result.active,
+                        before.version,
+                        result.version,
+                    )
+                )
+            w.roles.confirm_actor(actor, self_change=False, touch=changed)
+            return result.active, result.version, changed
+
     def operator_candidate(
         self,
         auth: str | None,
@@ -768,7 +803,7 @@ class Service:
                 w.iam.csrf(a, nonce)
                 actor_snapshot = w.roles.snapshot(a)
                 w.iam.require_master(a.caller)
-                w.organization.require_branch(a.caller, branch)
+                w.organization.require_branch(a.caller, branch, assignable=True)
                 account = w.iam.issue(a.caller, identifier, branch)
                 account, setup = w.iam.setup(account, state_id, reissue=False)
                 w.audit.append(event("account_issue", a.caller, account.id, after=account))
@@ -871,7 +906,7 @@ class Service:
             if before.version != version:
                 raise Rejected(409, "conflict")
             w.iam.lock_credentials(ident)
-            w.organization.require_branch(a.caller, branch)
+            w.organization.require_branch(a.caller, branch, assignable=before.branch_id != branch)
             after = w.iam.change_scope(before, branch)
             if after.version != before.version:
                 w.audit.append(event("scope_change", a.caller, ident, before, after))

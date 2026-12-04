@@ -164,16 +164,37 @@ class Organization:
             active=before.active,
         )
 
-    def lock_scoped_branch(self, org: UUID, ident: UUID) -> ScopedBranchFact:
+    def lock_scoped_branch(
+        self, org: UUID, ident: UUID, *, exclusive: bool = False
+    ) -> ScopedBranchFact:
         row = self.s.execute(
             text(
-                "SELECT organization_id, id, active, row_version FROM "
-                "organization_branches WHERE organization_id=:o AND id=:i FOR SHARE"
+                "SELECT organization_id,id,active,row_version FROM organization_branches "
+                "WHERE organization_id=:o AND id=:i"
+                + (" FOR UPDATE" if exclusive else " FOR SHARE")
             ),
             {"o": org, "i": ident},
         ).first()
         if row is None:
             raise Rejected(404, "not_found")
+        return ScopedBranchFact(*row)
+
+    def set_branch_state(self, before: ScopedBranchFact, active: bool) -> ScopedBranchFact:
+        row = self.s.execute(
+            text(
+                "UPDATE organization_branches SET active=:active,row_version=row_version+1 "
+                "WHERE organization_id=:o AND id=:i AND row_version=:v "
+                "RETURNING organization_id,id,active,row_version"
+            ),
+            {
+                "o": before.organization_id,
+                "i": before.branch_id,
+                "v": before.version,
+                "active": active,
+            },
+        ).first()
+        if row is None:
+            raise Rejected(409, "conflict")
         return ScopedBranchFact(*row)
 
     def assignment_candidates(

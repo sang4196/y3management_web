@@ -62,9 +62,14 @@ class Organization:
         self._master(caller)
         return self._repo.create_branch(caller.organization_id, code, name)
 
-    def require_branch(self, caller: Caller, branch_id: UUID) -> None:
+    def require_branch(self, caller: Caller, branch_id: UUID, *, assignable: bool = False) -> None:
         self._master(caller)
-        self._repo.require_branch(caller.organization_id, branch_id)
+        if assignable:
+            self.require_assignable(
+                self._repo.lock_scoped_branch(caller.organization_id, branch_id)
+            )
+        else:
+            self._repo.require_branch(caller.organization_id, branch_id)
 
     def list_branches(self, caller: Caller, offset: int, limit: int) -> BranchPage:
         if offset < 0 or not 1 <= limit <= 100:
@@ -130,6 +135,21 @@ class Organization:
         if before.version == MAX_BRANCH_VERSION:
             raise Rejected(409, "conflict")
         return before, self._repo.set_branch_contact(caller.organization_id, before, canonical)
+
+    def set_branch_state(
+        self, caller: Caller, ident: UUID, expected_version: int, active: bool
+    ) -> tuple[ScopedBranchFact, ScopedBranchFact]:
+        self._master(caller)
+        if not 1 <= expected_version <= MAX_BRANCH_VERSION:
+            raise Rejected(422, "invalid_request")
+        before = self._repo.lock_scoped_branch(caller.organization_id, ident, exclusive=True)
+        if before.version != expected_version:
+            raise Rejected(409, "conflict")
+        if before.active == active:
+            return before, before
+        if before.version == MAX_BRANCH_VERSION:
+            raise Rejected(409, "conflict")
+        return before, self._repo.set_branch_state(before, active)
 
     def lock_scoped_branch(self, caller: Caller, ident: UUID) -> ScopedBranchFact:
         self._require_scoped_branch(caller, ident)
