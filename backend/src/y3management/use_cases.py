@@ -11,6 +11,7 @@ from uuid import UUID
 from y3management.audit.public import (
     BaseHistoryPage,
     BaseScheduleEvent,
+    BranchContactChanged,
     BranchNameChanged,
     CompensationEvent,
     CompensationHistoryPage,
@@ -74,6 +75,7 @@ from y3management.organization.public import (
     Branch,
     BranchNameState,
     BranchPage,
+    BranchProfile,
 )
 from y3management.pt_operations.public import (
     AdjustmentCommand,
@@ -420,6 +422,52 @@ class Service:
                         None if caller.master else caller.branch_id,
                         before.name,
                         result.name,
+                        before.version,
+                        result.version,
+                    )
+                )
+            w.roles.confirm_actor(actor, self_change=False, touch=changed)
+            return result, changed
+
+    def branch_profile(
+        self, auth: str | None, ident: UUID, *, expected_actor: UUID
+    ) -> BranchProfile:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            result = w.organization.branch_profile(a.caller, ident)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def set_branch_contact(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        ident: UUID,
+        expected_version: int,
+        contact: str | None,
+        *,
+        expected_actor: UUID,
+    ) -> tuple[BranchProfile, bool]:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            before, result = w.organization.set_branch_contact(
+                caller, ident, expected_version, contact
+            )
+            changed = before.version != result.version
+            if changed:
+                w.audit.append_branch_contact(
+                    BranchContactChanged(
+                        caller.organization_id,
+                        ident,
+                        caller.account_id,
+                        "MASTER" if caller.master else "BRANCH_ADMIN",
+                        None if caller.master else caller.branch_id,
+                        before.representative_contact,
+                        result.representative_contact,
                         before.version,
                         result.version,
                     )

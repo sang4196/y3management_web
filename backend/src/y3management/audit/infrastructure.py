@@ -13,6 +13,7 @@ from y3management.audit.public import (
     BaseHistoryItem,
     BaseHistoryPage,
     BaseScheduleEvent,
+    BranchContactChanged,
     BranchNameChanged,
     CompensationEvent,
     CompensationHistoryItem,
@@ -42,6 +43,18 @@ class Audit:
     def __init__(self, session: Session) -> None:
         self.s = session
         self.request_id = uuid4()
+
+    def append_branch_contact(self, event: BranchContactChanged) -> None:
+        self.s.execute(
+            text(
+                "INSERT INTO audit_branch_contact_events "
+                "(id,organization_id,branch_id,actor_id,actor_role,actor_branch,"
+                "before_contact,after_contact,before_version,after_version) "
+                "VALUES(:id,:organization_id,:branch_id,:actor_id,:actor_role,:actor_branch,"
+                ":before_contact,:after_contact,:before_version,:after_version)"
+            ),
+            {"id": uuid4(), **asdict(event)},
+        )
 
     def append_branch_name(self, event: BranchNameChanged) -> None:
         self.s.execute(

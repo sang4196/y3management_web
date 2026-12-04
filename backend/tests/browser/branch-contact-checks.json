@@ -1,0 +1,10 @@
+[
+  "trusted_new_branch_contact_optional",
+  "invalid_format_keeps_current",
+  "contact_saved_canonical",
+  "name_and_public_contracts_unchanged",
+  "name_revision_conflicts_contact_and_reloads",
+  "explicit_clear_with_null",
+  "unknown_ack_checks_current_without_retry",
+  "branch_admin_owns_contact_scope"
+]

@@ -1,5 +1,9 @@
 # Open Questions / 후속 TODO
 
+2026-12-04 [대표 연락처 A1/B1](product-decisions.md#review-20261204-branch-contact)로
+지점 연락처의 선택 입력·추후 변경/비움과 국내 지역 유선·010 휴대전화·전국 대표번호 편집 범위를 확정했다.
+다른 화면 공개와 감사 보존, 과거 표시는 기존 관련 질문에서 다룬다.
+
 ## 2026-12-02 — 개별 지원 상태·관계 수명의 기존 답변 동일 적용
 
 [결정 추적](product-decisions.md#review-20261202-individual-support-consistency)의 Member/Trainer 업무 활성,

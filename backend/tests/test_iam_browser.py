@@ -57,6 +57,7 @@ def run_browser(
     pass_assignment: bool = False,
     individual_support: bool = False,
     branch_name: bool = False,
+    branch_contact: bool = False,
     trainer: bool = False,
     trainer_roles: bool = False,
 ) -> None:
@@ -185,7 +186,9 @@ def run_browser(
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/branch-name.cjs"
+            "browser/branch-contact.cjs"
+            if branch_contact
+            else "browser/branch-name.cjs"
             if branch_name
             else "browser/individual-support.cjs"
             if individual_support
@@ -228,7 +231,9 @@ def run_browser(
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/branch-name-checks.json"
+            "browser/branch-contact-checks.json"
+            if branch_contact
+            else "browser/branch-name-checks.json"
             if branch_name
             else "browser/individual-support-checks.json"
             if individual_support
@@ -468,7 +473,8 @@ def run_browser(
                     {"stage": safe_stage, "diagnostic": json.loads(diagnostic.group(1))},
                 )
         if (
-            branch_name
+            branch_contact
+            or branch_name
             or individual_support
             or pass_assignment
             or pass_adjustment
@@ -491,7 +497,9 @@ def run_browser(
             _qa_write(
                 qa_root()
                 / (
-                    "latest-branch-name-failure.json"
+                    "latest-branch-contact-failure.json"
+                    if branch_contact
+                    else "latest-branch-name-failure.json"
                     if branch_name
                     else "latest-individual-support-failure.json"
                     if individual_support
@@ -554,7 +562,9 @@ def run_browser(
             "browser": version if re.fullmatch(r"\d+(\.\d+){1,3}", version) else "unknown",
             "scope": "actual trusted HTTPS browser",
             "mode": (
-                "branch-name"
+                "branch-contact"
+                if branch_contact
+                else "branch-name"
                 if branch_name
                 else "individual-support"
                 if individual_support
@@ -587,7 +597,9 @@ def run_browser(
             "run_id": root.parents[2].name,
         }
         evidence = (
-            "latest-branch-name-browser.json"
+            "latest-branch-contact-browser.json"
+            if branch_contact
+            else "latest-branch-name-browser.json"
             if branch_name
             else "latest-individual-support-browser.json"
             if individual_support

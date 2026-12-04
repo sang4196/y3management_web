@@ -26,7 +26,7 @@ from y3management.iam.public import (
     TrainerRoleRequest,
 )
 from y3management.membership.public import MemberCommand, MemberValues
-from y3management.organization.public import BRANCH_NAME_MAX_LENGTH
+from y3management.organization.public import BRANCH_CONTACT_MAX_LENGTH, BRANCH_NAME_MAX_LENGTH
 from y3management.pt_operations.public import (
     AdjustmentCommand,
     AssignmentCommand,
@@ -290,6 +290,7 @@ class Complete(Input):
 
 
 BranchName = Annotated[str, Field(min_length=1, max_length=BRANCH_NAME_MAX_LENGTH)]
+BranchVersion = Annotated[str, Field(strict=True, pattern=r"^[1-9][0-9]{0,18}$")]
 
 
 class NewBranch(Input):
@@ -298,8 +299,15 @@ class NewBranch(Input):
 
 
 class BranchNameEdit(Input):
-    expected_version: str = Field(strict=True, pattern=r"^[1-9][0-9]{0,18}$")
+    expected_version: BranchVersion
     name: BranchName
+
+
+class BranchContactEdit(Input):
+    expected_version: BranchVersion
+    representative_contact: str | None = Field(
+        strict=True, max_length=BRANCH_CONTACT_MAX_LENGTH, repr=False
+    )
 
 
 class Issue(Input):
@@ -847,6 +855,35 @@ def attach(app: FastAPI, settings: Settings) -> None:
             ident,
             int(body.expected_version),
             body.name,
+            expected_actor=expected_actor,
+        )
+        return {**asdict(result), "version": str(result.version), "changed": changed}
+
+    @router.get("/admin/branches/{ident}/profile")
+    def branch_profile(
+        request: Request, ident: UUID, expected_actor: ExpectedOperatorActor
+    ) -> dict[str, object]:
+        if request.query_params:
+            raise Rejected(422, "invalid_request")
+        result = service(request).branch_profile(
+            read(request), ident, expected_actor=expected_actor
+        )
+        return {**asdict(result), "version": str(result.version)}
+
+    @router.post("/admin/branches/{ident}/contact")
+    def set_branch_contact(
+        request: Request,
+        ident: UUID,
+        body: BranchContactEdit,
+        expected_actor: ExpectedOperatorActor,
+    ) -> dict[str, object]:
+        if request.query_params:
+            raise Rejected(422, "invalid_request")
+        result, changed = service(request).set_branch_contact(
+            *write(request),
+            ident,
+            int(body.expected_version),
+            body.representative_contact,
             expected_actor=expected_actor,
         )
         return {**asdict(result), "version": str(result.version), "changed": changed}
@@ -4058,7 +4095,14 @@ BRANCH_PAGE = """<!doctype html>
 <legend>지점명 수정</legend>
 <p id="branch-code"></p>
 <label>지점명 <input id="branch-name" required></label>
-<button id="branch-name-save">저장</button>
+<button id="branch-name-save">지점명 저장</button>
+</fieldset>
+</form>
+<form id="branch-contact-form" method="post">
+<fieldset id="branch-contact-fields" disabled>
+<legend>대표 연락처 수정</legend>
+<label>대표 연락처 (선택) <input id="branch-contact" type="tel"></label>
+<button id="branch-contact-save">대표 연락처 저장</button>
 </fieldset>
 </form>
 <p id="branch-message" role="status"></p>
@@ -4071,19 +4115,20 @@ BRANCH_SCRIPT = r"""'use strict';
 (()=>{
 const $=id=>document.getElementById(id);
 const branchList=$('branch-list'),nameInput=$('branch-name'),message=$('branch-message');
-const pageSize=50;
+const contactInput=$('branch-contact'),pageSize=50;
 let owner=null,selected=null,generation=0,offset=0,total=0,saving=false,invalid=false;
 
 function controls(){
  const locked=invalid||saving;
  $('branch-fields').disabled=locked||!selected;
+ $('branch-contact-fields').disabled=locked||!selected;
  $('branch-prev').disabled=locked||offset===0;
  $('branch-next').disabled=locked||offset+pageSize>=total;
  $('branch-refresh').disabled=locked;
  for(const button of branchList.querySelectorAll('button'))button.disabled=locked;
 }
 function clearSelection(){
- selected=null;nameInput.value='';$('branch-code').textContent='';controls();
+ selected=null;nameInput.value='';contactInput.value='';$('branch-code').textContent='';controls();
 }
 function invalidate(){
  invalid=true;generation++;clearSelection();branchList.replaceChildren();
@@ -4124,17 +4169,19 @@ function authFailure(error){
  return false;
 }
 function label(branch){return branch.code+' · '+branch.name;}
-function publish(branch){
- selected=branch;nameInput.value=branch.name;$('branch-code').textContent='코드 '+branch.code;
+function publish(branch,changedField){
+ selected=branch;$('branch-code').textContent='코드 '+branch.code;
+ if(changedField!=='contact')nameInput.value=branch.name;
+ if(changedField!=='name')contactInput.value=branch.representative_contact??'';
  for(const button of branchList.querySelectorAll('button')){
  if(button.dataset.branch===branch.id)button.textContent=label(branch);
  }
  controls();
 }
-function namePath(id){return '/admin/branches/'+encodeURIComponent(id)+'/name';}
-async function readName(id){
+function branchPath(id,field){return '/admin/branches/'+encodeURIComponent(id)+'/'+field;}
+async function readProfile(id){
  const actor=await checkActor();
- const branch=await json(namePath(id),{headers:{'X-Y3-Expected-Actor':actor.id}});
+ const branch=await json(branchPath(id,'profile'),{headers:{'X-Y3-Expected-Actor':actor.id}});
  await checkActor();
  return branch;
 }
@@ -4142,7 +4189,7 @@ async function show(id){
  if(invalid||saving)return;
  const version=++generation;clearSelection();message.textContent='';
  try{
- const branch=await readName(id);
+ const branch=await readProfile(id);
  if(current(version))publish(branch);
  }catch(error){
  if(current(version)&&!authFailure(error))message.textContent='지점 정보를 다시 조회해 주세요.';
@@ -4170,39 +4217,46 @@ async function list(){
  if(current(version)&&!authFailure(error))message.textContent='지점 목록을 다시 조회해 주세요.';
  }
 }
-async function save(){
+async function save(field){
  if(invalid||saving||!selected)return;
- const name=nameInput.value;
- if(!name||Array.from(name).length>128){
+ const editingName=field==='name',name=nameInput.value;
+ if(editingName&&(!name||Array.from(name).length>128)){
  message.textContent='지점명은 1자 이상 128자 이하로 입력해 주세요.';return;
  }
  const snapshot=selected,version=generation;
+ const values=editingName?{name}:{representative_contact:contactInput.value||null};
+ const review=editingName?'현재 지점명을 확인해 주세요.':'현재 대표 연락처를 확인해 주세요.';
  saving=true;controls();message.textContent='';
  try{
  const actor=await checkActor();
- const result=await json(namePath(snapshot.id),{
+ const result=await json(branchPath(snapshot.id,field),{
  method:'POST',
  headers:{'X-Y3-Expected-Actor':actor.id,'X-CSRF-Token':actor.nonce,
  'Content-Type':'application/json'},
- body:JSON.stringify({expected_version:snapshot.version,name}),
+ body:JSON.stringify({expected_version:snapshot.version,...values}),
  });
  await checkActor();
  if(!current(version))return;
- publish(result);
- message.textContent=result.changed?'지점명을 변경했습니다.':'지점명이 같습니다.';
+ publish({...snapshot,...result},field);
+ if(editingName)message.textContent=result.changed?'지점명을 변경했습니다.':'지점명이 같습니다.';
+ else if(!result.changed)message.textContent='대표 연락처가 같습니다.';
+ else message.textContent=result.representative_contact===null?
+ '대표 연락처를 비웠습니다.':'대표 연락처를 변경했습니다.';
  }catch(error){
  if(!current(version)||authFailure(error))return;
  if(error.status===422){
- message.textContent='지점명과 입력값을 확인해 주세요.';return;
+ message.textContent=editingName?'지점명과 입력값을 확인해 주세요.':
+ '국내 일반전화, 010 휴대전화 또는 전국 대표번호 형식을 확인해 주세요.';
+ return;
  }
  const conflict=error.status===409;
  clearSelection();
  try{
- const branch=await readName(snapshot.id);
+ const branch=await readProfile(snapshot.id);
  if(current(version)){
  publish(branch);
- message.textContent=conflict?'다른 변경 사항을 불러왔습니다. 현재 지점명을 확인해 주세요.':
- '저장 결과를 확인할 수 없습니다. 현재 지점명을 확인해 주세요.';
+ message.textContent=(conflict?'다른 변경 사항을 불러왔습니다. ':
+ '저장 결과를 확인할 수 없습니다. ')+review;
  }
  }catch(refreshError){
  if(current(version)&&!authFailure(refreshError))
@@ -4213,7 +4267,8 @@ async function save(){
 $('branch-prev').onclick=()=>{if(!saving&&offset){offset-=pageSize;void list();}};
 $('branch-next').onclick=()=>{if(!saving&&offset+pageSize<total){offset+=pageSize;void list();}};
 $('branch-refresh').onclick=()=>list();
-$('branch-name-form').onsubmit=event=>{event.preventDefault();void save();};
+$('branch-name-form').onsubmit=event=>{event.preventDefault();void save('name');};
+$('branch-contact-form').onsubmit=event=>{event.preventDefault();void save('contact');};
 void list();
 })();
 """

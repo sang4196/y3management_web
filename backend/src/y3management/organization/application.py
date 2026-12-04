@@ -1,20 +1,44 @@
 """Public Organization use cases enforce caller authority even without HTTP."""
 
+import re
 from uuid import UUID
 
 from y3management.contracts import Rejected
 from y3management.iam.public import Caller
 from y3management.organization.infrastructure import Organization as Repository
 from y3management.organization.public import (
+    BRANCH_CONTACT_MAX_LENGTH,
     BRANCH_NAME_MAX_LENGTH,
     MAX_BRANCH_VERSION,
     AssignmentCandidate,
     Branch,
     BranchNameState,
     BranchPage,
+    BranchProfile,
     MemberBranchFact,
     ScopedBranchFact,
 )
+
+_CONTACT_PATTERNS = (
+    re.compile(r"(02|03[123]|04[1-4]|05[1-5]|06[1-4])([0-9]{3,4})([0-9]{4})"),
+    re.compile(r"(010)([0-9]{4})([0-9]{4})"),
+    re.compile(r"(14[0-9]{2})([0-9]{2})"),
+    re.compile(r"(1[568][0-9]{2})([0-9]{4})"),
+)
+
+
+def normalize_branch_contact(contact: str | None) -> str | None:
+    if contact is None:
+        return None
+    if 1 <= len(contact) <= BRANCH_CONTACT_MAX_LENGTH:
+        digits = contact.replace("-", "")
+        for pattern in _CONTACT_PATTERNS:
+            match = pattern.fullmatch(digits)
+            if match:
+                canonical = "-".join(match.groups())
+                if contact in (digits, canonical):
+                    return canonical
+    raise Rejected(422, "invalid_request")
 
 
 class Organization:
@@ -86,6 +110,26 @@ class Organization:
         if before.version == MAX_BRANCH_VERSION:
             raise Rejected(409, "conflict")
         return before, self._repo.rename_branch(caller.organization_id, before, name)
+
+    def branch_profile(self, caller: Caller, ident: UUID) -> BranchProfile:
+        self._require_scoped_branch(caller, ident)
+        return self._repo.branch_profile(caller.organization_id, ident)
+
+    def set_branch_contact(
+        self, caller: Caller, ident: UUID, expected_version: int, contact: str | None
+    ) -> tuple[BranchProfile, BranchProfile]:
+        self._require_scoped_branch(caller, ident)
+        if not 1 <= expected_version <= MAX_BRANCH_VERSION:
+            raise Rejected(422, "invalid_request")
+        canonical = normalize_branch_contact(contact)
+        before = self._repo.branch_profile(caller.organization_id, ident, lock=True)
+        if before.version != expected_version:
+            raise Rejected(409, "conflict")
+        if before.representative_contact == canonical:
+            return before, before
+        if before.version == MAX_BRANCH_VERSION:
+            raise Rejected(409, "conflict")
+        return before, self._repo.set_branch_contact(caller.organization_id, before, canonical)
 
     def lock_scoped_branch(self, caller: Caller, ident: UUID) -> ScopedBranchFact:
         self._require_scoped_branch(caller, ident)

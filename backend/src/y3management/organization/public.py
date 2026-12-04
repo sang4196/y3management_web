@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import UUID
 
 from y3management.iam.public import Caller
 
 BRANCH_NAME_MAX_LENGTH = 128
+BRANCH_CONTACT_MAX_LENGTH = 13
 MAX_BRANCH_VERSION = (1 << 63) - 1
 
 
@@ -22,6 +23,11 @@ class Branch:
 @dataclass(frozen=True)
 class BranchNameState(Branch):
     version: int
+
+
+@dataclass(frozen=True)
+class BranchProfile(BranchNameState):
+    representative_contact: str | None = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -73,6 +79,12 @@ class OrganizationPort(Protocol):
     def get_branch(self, caller: Caller, branch_id: UUID) -> Branch: ...
 
     def branch_name(self, caller: Caller, ident: UUID) -> BranchNameState: ...
+
+    def branch_profile(self, caller: Caller, ident: UUID) -> BranchProfile: ...
+
+    def set_branch_contact(
+        self, caller: Caller, ident: UUID, expected_version: int, contact: str | None
+    ) -> tuple[BranchProfile, BranchProfile]: ...
 
     def rename_branch(
         self, caller: Caller, ident: UUID, expected_version: int, name: str

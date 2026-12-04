@@ -12,6 +12,7 @@ from y3management.organization.public import (
     Branch,
     BranchNameState,
     BranchPage,
+    BranchProfile,
     MemberBranchFact,
     ScopedBranchFact,
 )
@@ -108,6 +109,59 @@ class Organization:
         if row is None:
             raise Rejected(409, "conflict")
         return BranchNameState(*row)
+
+    def branch_profile(self, org: UUID, ident: UUID, *, lock: bool = False) -> BranchProfile:
+        row = self.s.execute(
+            text(
+                "SELECT b.id,b.code,b.name,b.row_version,c.representative_contact "
+                "FROM organization_branches b LEFT JOIN organization_branch_contacts c "
+                "ON c.organization_id=b.organization_id AND c.branch_id=b.id "
+                "WHERE b.organization_id=:o AND b.id=:i" + (" FOR UPDATE OF b" if lock else "")
+            ),
+            {"o": org, "i": ident},
+        ).first()
+        if row is None:
+            raise Rejected(404, "not_found")
+        return BranchProfile(*row)
+
+    def set_branch_contact(
+        self, org: UUID, before: BranchProfile, contact: str | None
+    ) -> BranchProfile:
+        row = self.s.execute(
+            text(
+                "UPDATE organization_branches SET row_version=row_version+1 "
+                "WHERE organization_id=:o AND id=:i AND row_version=:v "
+                "RETURNING id,code,name,row_version"
+            ),
+            {"o": org, "i": before.id, "v": before.version},
+        ).first()
+        if row is None:
+            raise Rejected(409, "conflict")
+        if contact is None:
+            self.s.execute(
+                text(
+                    "DELETE FROM organization_branch_contacts "
+                    "WHERE organization_id=:o AND branch_id=:i"
+                ),
+                {"o": org, "i": before.id},
+            )
+        else:
+            self.s.execute(
+                text(
+                    "INSERT INTO organization_branch_contacts "
+                    "(organization_id,branch_id,representative_contact) VALUES(:o,:i,:contact) "
+                    "ON CONFLICT(organization_id,branch_id) DO UPDATE SET "
+                    "representative_contact=EXCLUDED.representative_contact"
+                ),
+                {"o": org, "i": before.id, "contact": contact},
+            )
+        return BranchProfile(
+            id=row.id,
+            code=row.code,
+            name=row.name,
+            version=row.row_version,
+            representative_contact=contact,
+        )
 
     def lock_scoped_branch(self, org: UUID, ident: UUID) -> ScopedBranchFact:
         row = self.s.execute(

@@ -82,6 +82,19 @@ class OperatorAccountEvent:
     after_version: int
 
 
+@dataclass(frozen=True, repr=False)
+class BranchContactChanged:
+    organization_id: UUID
+    branch_id: UUID
+    actor_id: UUID
+    actor_role: str
+    actor_branch: UUID | None
+    before_contact: str | None
+    after_contact: str | None
+    before_version: int
+    after_version: int
+
+
 @dataclass(frozen=True)
 class BranchNameChanged:
     organization_id: UUID
@@ -96,6 +109,8 @@ class BranchNameChanged:
 
 
 class AuditPort(Protocol):
+    def append_branch_contact(self, event: BranchContactChanged) -> None: ...
+
     def append_branch_name(self, event: BranchNameChanged) -> None: ...
 
     def append_support(self, event: SupportChanged) -> None: ...

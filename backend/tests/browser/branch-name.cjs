@@ -29,10 +29,18 @@ let stage='browser-start',browser,releaseHeld;
  ...(body?{body:JSON.stringify(body)}:{})});
  return {status:response.status,body:await response.json()};},{endpoint,body});}
  const editPath=id=>'/admin/branches/'+id+'/name';
+ const profilePath=id=>'/admin/branches/'+id+'/profile';
+ const isProfileRead=(request,id)=>request.method()==='GET'&&request.url().endsWith(profilePath(id));
+ function awaitRoute(promised){
+  let timeout;
+  return Promise.race([promised,new Promise((_,reject)=>timeout=setTimeout(()=>reject(Error()),15000))])
+   .finally(()=>clearTimeout(timeout));
+ }
  const row=(page,id)=>page.locator('#branch-list button[data-branch="'+id+'"]');
  async function select(page,branch,name){
   await row(page,branch).click();
-  await page.waitForFunction(expected=>document.querySelector('#branch-name').value===expected,name);
+  await page.waitForFunction(expected=>document.querySelector('#branch-name').value===expected&&
+   !document.querySelector('#branch-name-save').matches(':disabled'),name);
  }
  async function waitMessage(page,expected){
   await page.waitForFunction(value=>document.querySelector('#branch-message').textContent.includes(value),
@@ -50,17 +58,37 @@ let stage='browser-start',browser,releaseHeld;
  checks.trusted_admin_entry=await master.evaluate(()=>isSecureContext)&&
  master.url().endsWith('/branches')&&await master.locator('#branch-list button').count()===2;
 
- stage='late-detail';
- const heldPath='**/api/v1'+editPath(a);
+ stage='late-detail-route-a';
+ const heldPath='**/api/v1'+profilePath(a);
  let receive;
  const routed=new Promise(resolve=>receive=resolve),gate=new Promise(resolve=>releaseHeld=resolve);
- await master.route(heldPath,async route=>{receive(route);await gate;},{times:1});
- await row(master,a).click();const held=await routed,old=await held.fetch();
- if(old.status()!==200)throw Error();
+ await master.route(heldPath,async route=>{
+  if(!isProfileRead(route.request(),a)){await route.fallback();return;}
+  receive(route);await gate;
+ },{times:1});
+ const oldBrowserRequest=master.waitForRequest(request=>isProfileRead(request,a));
+ await row(master,a).click();
+ stage='late-detail-browser-get-a';
+ const requestA=await oldBrowserRequest;
+ stage='late-detail-bound-route-a';
+ const held=await awaitRoute(routed);
+ if(held.request()!==requestA)throw Error();
+ stage='late-detail-upstream-a';
+ const old=await held.fetch();
+ stage='late-detail-upstream-a-'+old.status();
+ if(old.status()!==200||(await old.json()).id!==a)throw Error();
+ stage='late-detail-current-b';
+ const readB=master.waitForResponse(response=>isProfileRead(response.request(),b));
  await select(master,b,'가상 둘째 지점');
- const delivered=held.request().response();
+ const currentB=await readB;
+ if(currentB.status()!==200||(await currentB.json()).id!==b)throw Error();
+ stage='late-detail-deliver-a';
+ const delivered=requestA.response();
  await held.fulfill({response:old});releaseHeld();
- const late=await delivered;await master.waitForLoadState('networkidle');
+ const late=await awaitRoute(delivered);
+ if(late?.request()!==requestA||(await late.json()).id!==a)throw Error();
+ stage='late-detail-settled';
+ await master.waitForLoadState('networkidle');
  checks.late_detail_preserves_current_selection=late?.status()===200&&
  await master.locator('#branch-name').inputValue()==='가상 둘째 지점'&&
  await master.locator('#branch-code').textContent()==='코드 NAME-B'&&
@@ -71,11 +99,21 @@ let stage='browser-start',browser,releaseHeld;
  const errorRoute=new Promise(resolve=>receiveError=resolve);
  const errorGate=new Promise(resolve=>releaseError=resolve);
  releaseHeld=releaseError;
- await master.route(heldPath,async route=>{receiveError(route);await errorGate;},{times:1});
+ await master.route(heldPath,async route=>{
+  if(!isProfileRead(route.request(),a)){await route.fallback();return;}
+  receiveError(route);await errorGate;
+ },{times:1});
+ const pendingError=master.waitForRequest(request=>isProfileRead(request,a));
  await row(master,a).click();
- const failed=await errorRoute;
+ stage='late-detail-error-browser-get-a';
+ const requestError=await pendingError;
+ stage='late-detail-error-route-a';
+ const failed=await awaitRoute(errorRoute);
+ if(failed.request()!==requestError)throw Error();
+ stage='late-detail-error-current-b';
  await select(master,b,'가상 둘째 지점');
- const observedFailure=master.waitForEvent('requestfailed',request=>request===failed.request());
+ stage='late-detail-error-abort-a';
+ const observedFailure=master.waitForEvent('requestfailed',request=>request===requestError);
  await failed.abort('failed');releaseError();
  const failedRequest=await observedFailure;await master.waitForLoadState('networkidle');
  checks.late_detail_error_preserves_current_selection=!!failedRequest.failure()&&
