@@ -28,6 +28,7 @@ class BranchNameState(Branch):
 @dataclass(frozen=True)
 class BranchProfile(BranchNameState):
     representative_contact: str | None = field(repr=False)
+    active: bool
 
 
 @dataclass(frozen=True)

@@ -113,7 +113,7 @@ class Organization:
     def branch_profile(self, org: UUID, ident: UUID, *, lock: bool = False) -> BranchProfile:
         row = self.s.execute(
             text(
-                "SELECT b.id,b.code,b.name,b.row_version,c.representative_contact "
+                "SELECT b.id,b.code,b.name,b.row_version,c.representative_contact,b.active "
                 "FROM organization_branches b LEFT JOIN organization_branch_contacts c "
                 "ON c.organization_id=b.organization_id AND c.branch_id=b.id "
                 "WHERE b.organization_id=:o AND b.id=:i" + (" FOR UPDATE OF b" if lock else "")
@@ -161,6 +161,7 @@ class Organization:
             name=row.name,
             version=row.row_version,
             representative_contact=contact,
+            active=before.active,
         )
 
     def lock_scoped_branch(self, org: UUID, ident: UUID) -> ScopedBranchFact:

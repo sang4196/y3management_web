@@ -6,5 +6,8 @@
   "name_revision_conflicts_contact_and_reloads",
   "explicit_clear_with_null",
   "unknown_ack_checks_current_without_retry",
-  "branch_admin_owns_contact_scope"
+  "branch_admin_owns_contact_scope",
+  "operating_status_reflects_current_profile",
+  "operating_status_discards_previous_selection",
+  "operating_status_survives_edit_replies"
 ]

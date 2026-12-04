@@ -33,6 +33,7 @@ let stage='browser-start',browser,releaseHeld;
  const row=(page,id)=>page.locator('#branch-list button[data-branch="'+id+'"]');
  const message=page=>page.locator('#branch-message');
  const number=page=>page.locator('#branch-contact');
+ const status=page=>page.locator('#branch-operating-status');
  async function select(page,id,expected){
   await row(page,id).click();
   await page.waitForFunction(value=>document.querySelector('#branch-contact').value===value&&
@@ -60,6 +61,48 @@ let stage='browser-start',browser,releaseHeld;
   profile.status===200&&profile.body.representative_contact===null&&profile.body.version==='1'&&
   await number(master).inputValue()===''&&Object.keys(a.body).sort().join(',')==='code,id,name';
 
+ stage='operating-status-current';
+ const branches=await api(master,'/branches');
+ const inactive=branches.body.items.find(item=>item.code==='CONTACT-OFF');
+ if(branches.status!==200||!inactive)throw Error();
+ const activeText=await status(master).textContent();
+ await select(master,inactive.id,'');
+ const inactiveProfile=await api(master,branchPath(inactive.id,'profile'));
+ checks.operating_status_reflects_current_profile=profile.body.active===true&&activeText==='운영 중'&&
+  inactiveProfile.status===200&&inactiveProfile.body.active===false&&
+  await status(master).textContent()==='운영 중단';
+
+ stage='operating-status-late-route';
+ const inactivePath=branchPath(inactive.id,'profile');
+ const isProfile=(request,endpoint)=>request.method()==='GET'&&request.url().endsWith(endpoint);
+ let routeInactive;
+ const lateRoute=new Promise(resolve=>routeInactive=resolve);
+ const allowDelivery=new Promise(resolve=>releaseHeld=resolve);
+ await master.route('**/api/v1'+inactivePath,async route=>{
+  if(!isProfile(route.request(),inactivePath)){await route.fallback();return;}
+  routeInactive(route);await allowDelivery;
+ },{times:1});
+ const browserRead=master.waitForRequest(request=>isProfile(request,inactivePath));
+ await row(master,inactive.id).click();
+ const oldRequest=await browserRead;
+ const heldRoute=await lateRoute;
+ if(heldRoute.request()!==oldRequest)throw Error();
+ const clearedStatus=await status(master).textContent();
+ stage='operating-status-upstream';
+ const oldResponse=await heldRoute.fetch();
+ if(oldResponse.status()!==200||(await oldResponse.json()).active!==false)throw Error();
+ stage='operating-status-new-selection';
+ await select(master,branch,'');
+ if(await status(master).textContent()!=='운영 중')throw Error();
+ stage='operating-status-delivering';
+ const delivered=oldRequest.response();
+ await heldRoute.fulfill({response:oldResponse});releaseHeld();releaseHeld=undefined;
+ const late=await delivered;
+ await master.waitForLoadState('networkidle');
+ checks.operating_status_discards_previous_selection=clearedStatus===''&&late?.status()===200&&
+  (await late.json()).active===false&&await status(master).textContent()==='운영 중'&&
+  await master.locator('#branch-code').textContent()==='코드 CONTACT-A';
+
  stage='invalid-contact';
  const rejected=await save(master,branch,'070-0000-0000');
  await waitMessage(master,'국내 일반전화');
@@ -74,6 +117,7 @@ let stage='browser-start',browser,releaseHeld;
  checks.contact_saved_canonical=saved.status()===200&&saved.request().postDataJSON().expected_version==='1'&&
   committed.version==='2'&&committed.representative_contact==='010-0000-0000'&&
   await number(master).inputValue()==='010-0000-0000';
+ const afterContact=await status(master).textContent();
  const legacy=await api(master,'/branches/'+branch);
  const name=await api(master,branchPath(branch,'name'));
  checks.name_and_public_contracts_unchanged=legacy.status===200&&name.status===200&&
@@ -89,6 +133,18 @@ let stage='browser-start',browser,releaseHeld;
   stale.request().postDataJSON().expected_version==='2'&&
   await number(master).inputValue()==='010-0000-0000'&&
   await master.locator('#branch-name').inputValue()==='가상 새 지점명';
+
+ stage='operating-status-after-write';
+ const namePath=branchPath(branch,'name');
+ const nameSaved=master.waitForResponse(response=>response.request().method()==='POST'&&
+  response.url().endsWith(namePath));
+ await master.locator('#branch-name-save').click();
+ const nameResponse=await nameSaved;
+ await waitMessage(master,'지점명이 같습니다.');
+ const nameBody=await nameResponse.json();
+ checks.operating_status_survives_edit_replies=afterContact==='운영 중'&&
+  nameResponse.status()===200&&nameBody.changed===false&&!Object.hasOwn(nameBody,'active')&&
+  !Object.hasOwn(committed,'active')&&await status(master).textContent()==='운영 중';
 
  stage='explicit-clear';
  const cleared=await save(master,branch,'');await waitMessage(master,'대표 연락처를 비웠습니다.');

@@ -886,7 +886,14 @@ def attach(app: FastAPI, settings: Settings) -> None:
             body.representative_contact,
             expected_actor=expected_actor,
         )
-        return {**asdict(result), "version": str(result.version), "changed": changed}
+        return {
+            "id": result.id,
+            "code": result.code,
+            "name": result.name,
+            "version": str(result.version),
+            "representative_contact": result.representative_contact,
+            "changed": changed,
+        }
 
     def issued(result: tuple[Account, Setup]) -> dict[str, object]:
         account, setup = result
@@ -4090,6 +4097,7 @@ BRANCH_PAGE = """<!doctype html>
 <button id="branch-prev" type="button" disabled>이전</button>
 <button id="branch-next" type="button" disabled>다음</button>
 <button id="branch-refresh" type="button">목록 새로고침</button>
+<p id="branch-operating-status" role="status"></p>
 <form id="branch-name-form" method="post">
 <fieldset id="branch-fields" disabled>
 <legend>지점명 수정</legend>
@@ -4128,7 +4136,8 @@ function controls(){
  for(const button of branchList.querySelectorAll('button'))button.disabled=locked;
 }
 function clearSelection(){
- selected=null;nameInput.value='';contactInput.value='';$('branch-code').textContent='';controls();
+ selected=null;nameInput.value='';contactInput.value='';$('branch-code').textContent='';
+ $('branch-operating-status').textContent='';controls();
 }
 function invalidate(){
  invalid=true;generation++;clearSelection();branchList.replaceChildren();
@@ -4171,6 +4180,8 @@ function authFailure(error){
 function label(branch){return branch.code+' · '+branch.name;}
 function publish(branch,changedField){
  selected=branch;$('branch-code').textContent='코드 '+branch.code;
+ $('branch-operating-status').textContent=branch.active===true?'운영 중':
+  branch.active===false?'운영 중단':'';
  if(changedField!=='contact')nameInput.value=branch.name;
  if(changedField!=='name')contactInput.value=branch.representative_contact??'';
  for(const button of branchList.querySelectorAll('button')){

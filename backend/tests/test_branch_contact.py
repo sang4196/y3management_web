@@ -164,16 +164,24 @@ def test_branch_contact_current_scope_cas_nullable_and_legacy_shape(
         assert setup.status_code == 204 and "__Host-y3-auth" not in operator.cookies
         login_password(operator, password_app[2], operator_login)
         grant_operator(s, "workforce.branch", foreign)
-        login_password(admin, password_app[2], "workforce.branch")
         with s.db.engine.begin() as db:
             db.execute(
                 text("UPDATE organization_branches SET active=false,row_version=2 WHERE id=:id"),
                 {"id": s.branch},
             )
+        login_password(admin, password_app[2], "workforce.branch")
         ba, ma = headers(admin), headers(master)
-        initial = admin.get(path(s.branch, "profile"), headers=ba).json()
-        assert set(initial) == {"id", "code", "name", "version", "representative_contact"}
+        initial_profile = admin.get(path(s.branch, "profile"), headers=ba)
+        assert initial_profile.status_code == 200
+        initial = initial_profile.json()
+        assert set(initial) == {"id", "code", "name", "version", "representative_contact", "active"}
+        assert initial["active"] is False
         assert initial["representative_contact"] is None and initial["version"] == "2"
+        master_inactive = master.get(path(s.branch, "profile"), headers=ma)
+        assert master_inactive.status_code == 200 and master_inactive.json() == initial
+        master_active = master.get(path(foreign, "profile"), headers=ma)
+        assert master_active.status_code == 200 and master_active.json()["active"] is True
+        contact_fields = {key: value for key, value in initial.items() if key != "active"}
         for denied in (operator, t.recipient):
             denied_headers = headers(denied)
             assert denied.get(path(s.branch, "profile"), headers=denied_headers).status_code == 403
@@ -218,7 +226,7 @@ def test_branch_contact_current_scope_cas_nullable_and_legacy_shape(
         edited = admin.post(path(s.branch), headers=ba, json=body("2", "020000000"))
         assert edited.status_code == 200
         assert edited.json() == {
-            **initial,
+            **contact_fields,
             "version": "3",
             "representative_contact": "02-000-0000",
             "changed": True,
@@ -267,7 +275,7 @@ def test_branch_contact_current_scope_cas_nullable_and_legacy_shape(
         cleared = admin.post(path(s.branch), headers=ba, json=body("4", None))
         assert cleared.status_code == 200
         assert cleared.json() == {
-            **initial,
+            **contact_fields,
             "name": "가상 지점 수정",
             "version": "5",
             "representative_contact": None,
@@ -278,7 +286,8 @@ def test_branch_contact_current_scope_cas_nullable_and_legacy_shape(
             "changed": False,
         }
         latest = admin.get(path(s.branch, "profile"), headers=ba).json()
-        assert latest == {k: v for k, v in cleared.json().items() if k != "changed"}
+        expected_profile = {key: value for key, value in cleared.json().items() if key != "changed"}
+        assert latest == {**expected_profile, "active": False}
         expected_public = {key: latest[key] for key in ("id", "code", "name")}
         assert master.get("/api/v1/branches/" + s.branch).json() == expected_public
         assert all(
