@@ -20,11 +20,56 @@ from y3management.pt_operations.public import (
     AssignmentSnapshot,
 )
 
+TRAINER_MEMBER_RELATIONS = """
+    SELECT p.member_id FROM pt_passes p
+    JOIN pt_pass_assignment_heads h ON (h.organization_id,h.pass_id)=(p.organization_id,p.id)
+    JOIN pt_pass_assignment_versions a ON (a.organization_id,a.pass_id,a.version)=
+      (h.organization_id,h.pass_id,h.current_version)
+    WHERE p.organization_id=:o AND a.trainer_id=:t
+    UNION
+    SELECT h.member_id FROM pt_member_support_heads h
+    JOIN pt_member_support_versions s ON (s.organization_id,s.member_id,s.trainer_id,s.version)=
+      (h.organization_id,h.member_id,h.trainer_id,h.current_version)
+    WHERE h.organization_id=:o AND h.trainer_id=:t AND s.granted
+"""
+
 
 class AssignmentRepository:
     def __init__(self, session: Session) -> None:
         self.s = session
         self.states = StateRepository(session)
+
+    def trainer_member_ids(self, org: UUID, trainer: UUID, exclude_zero: bool) -> tuple[UUID, ...]:
+        args = {"o": org, "t": trainer}
+        if not exclude_zero:
+            return tuple(self.s.scalars(text(TRAINER_MEMBER_RELATIONS), args))
+
+        rows = self.s.execute(
+            text(f"""WITH trainer_members AS ({TRAINER_MEMBER_RELATIONS})
+              SELECT m.member_id, bool_or(b.remaining>0) AS has_remaining,
+                count(p.id)=count(b.pass_id) AS complete
+              FROM trainer_members m
+              LEFT JOIN pt_passes p ON p.organization_id=:o AND p.member_id=m.member_id
+              LEFT JOIN pt_pass_balance_heads h
+                ON (h.organization_id,h.pass_id)=(p.organization_id,p.id)
+              LEFT JOIN pt_pass_balance_versions b ON (b.organization_id,b.pass_id,b.version)=
+                (h.organization_id,h.pass_id,h.current_version)
+              GROUP BY m.member_id"""),
+            args,
+        ).all()
+        if any(not row.complete for row in rows):
+            raise Rejected(503, "unavailable")
+        return tuple(row.member_id for row in rows if row.has_remaining)
+
+    def trainer_can_view_member(self, org: UUID, trainer: UUID, member: UUID) -> bool:
+        return bool(
+            self.s.scalar(
+                text(f"""SELECT EXISTS(
+                  SELECT 1 FROM ({TRAINER_MEMBER_RELATIONS}) m WHERE m.member_id=:m
+                )"""),
+                {"o": org, "t": trainer, "m": member},
+            )
+        )
 
     def initialize(self, org: UUID, ident: UUID) -> None:
         self.s.execute(

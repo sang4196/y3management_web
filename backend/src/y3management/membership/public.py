@@ -86,7 +86,26 @@ class MemberMoveProof:
     target: MemberBranchFact
 
 
+@dataclass(frozen=True, repr=False)
+class TrainerMember:
+    id: UUID
+    name: str
+    phone: str
+
+
+@dataclass(frozen=True, repr=False)
+class TrainerMemberPage:
+    items: tuple[TrainerMember, ...]
+    total: int
+
+
 class MembershipPort(Protocol):
+    def trainer_members(
+        self, org: UUID, ids: tuple[UUID, ...], query: str | None, offset: int, limit: int
+    ) -> TrainerMemberPage: ...
+
+    def trainer_member(self, org: UUID, member: UUID) -> TrainerMember: ...
+
     def assignment_member(self, caller: Caller, ident: UUID) -> AssignmentMember: ...
 
     def issue_search(

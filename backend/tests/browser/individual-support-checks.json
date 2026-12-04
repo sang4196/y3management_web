@@ -15,5 +15,10 @@
   "home_move_receipt_unknown_clears_pii",
   "unknown_ack_current_list_no_new_post",
   "operator_does_not_manage_support",
-  "old_home_actual404_keeps_current_member_support_and_submit"
+  "old_home_actual404_keeps_current_member_support_and_submit",
+  "trainer_visibility_account_and_mobile",
+  "trainer_search_pii_stays_in_post_body",
+  "trainer_late_detail_keeps_selected_phone",
+  "trainer_inactive_relation_hides_personal_data",
+  "trainer_remaining_filter_is_optional"
 ]

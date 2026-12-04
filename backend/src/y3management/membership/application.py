@@ -23,6 +23,8 @@ from y3management.membership.public import (
     MemberPage,
     MemberResult,
     MemberValues,
+    TrainerMember,
+    TrainerMemberPage,
 )
 from y3management.organization.public import AssignmentCandidate, OrganizationPort
 
@@ -349,6 +351,27 @@ class Membership:
             raise Rejected(422, "invalid_request")
         ids, total = self.repo.issue_search(caller.organization_id, query.strip(), offset, limit)
         return IssueMemberPage(tuple(self.issue_member(caller, branch, i) for i in ids), total)
+
+    def trainer_members(
+        self, org: UUID, ids: tuple[UUID, ...], query: str | None, offset: int, limit: int
+    ) -> TrainerMemberPage:
+        if (
+            offset < 0
+            or not 1 <= limit <= 100
+            or (
+                query is not None
+                and (
+                    not query.strip()
+                    or len(query) > 200
+                    or any(unicodedata.category(c) in {"Cc", "Cs"} for c in query)
+                )
+            )
+        ):
+            raise Rejected(422, "invalid_request")
+        return self.repo.trainer_members(org, ids, query.strip() if query else None, offset, limit)
+
+    def trainer_member(self, org: UUID, member: UUID) -> TrainerMember:
+        return self.repo.trainer_member(org, member)
 
     def assignment_member(self, caller: Caller, ident: UUID) -> AssignmentMember:
         if not (caller.master or caller.branch_id is not None):

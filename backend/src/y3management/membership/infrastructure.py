@@ -16,7 +16,22 @@ from y3management.membership.public import (
     MemberPage,
     MemberResult,
     MemberValues,
+    TrainerMember,
+    TrainerMemberPage,
 )
+
+ACTIVE_MEMBER_SOURCE = """FROM membership_members m JOIN membership_member_versions v
+  ON (v.organization_id,v.member_id,v.version)=(m.organization_id,m.id,m.current_version)
+  WHERE m.organization_id=:o AND v.active"""
+MEMBER_SEARCH_MATCH = " (strpos(lower(v.name),lower(:q))>0 OR strpos(v.phone,:phone)>0)"
+
+
+def search_parameters(query: str) -> dict[str, str]:
+    # Bind literal substrings so %, _ and backslash cannot become wildcards.
+    phone = query.replace(" ", "").replace("-", "")
+    if phone.startswith("+82"):
+        phone = "0" + phone[3:]
+    return {"q": query, "phone": phone or query}
 
 
 class Repository:
@@ -202,18 +217,41 @@ class Repository:
             {"o": org, "i": operation, "t": clock},
         )
 
+    def trainer_members(
+        self, org: UUID, ids: tuple[UUID, ...], query: str | None, offset: int, limit: int
+    ) -> TrainerMemberPage:
+        if not ids:
+            return TrainerMemberPage((), 0)
+        source = ACTIVE_MEMBER_SOURCE + " AND m.id=ANY(CAST(:ids AS uuid[]))"
+        args: dict[str, object] = {"o": org, "ids": list(ids), "off": offset, "lim": limit}
+        if query is not None:
+            source += " AND" + MEMBER_SEARCH_MATCH
+            args.update(search_parameters(query))
+        total = int(self.s.execute(text("SELECT count(*) " + source), args).scalar_one())
+        rows = self.s.execute(
+            text(
+                "SELECT m.id,v.name,v.phone "
+                + source
+                + " ORDER BY m.created_at,m.id OFFSET :off LIMIT :lim"
+            ),
+            args,
+        )
+        return TrainerMemberPage(tuple(TrainerMember(*row) for row in rows), total)
+
+    def trainer_member(self, org: UUID, member: UUID) -> TrainerMember:
+        row = self.s.execute(
+            text("SELECT m.id,v.name,v.phone " + ACTIVE_MEMBER_SOURCE + " AND m.id=:m"),
+            {"o": org, "m": member},
+        ).first()
+        if row is None:
+            raise Rejected(404, "not_found")
+        return TrainerMember(*row)
+
     def issue_search(
         self, org: UUID, query: str, offset: int, limit: int
     ) -> tuple[tuple[UUID, ...], int]:
-        # strpos is a literal substring; %, _ and backslash never become wildcards.
-        phone = query.replace(" ", "").replace("-", "")
-        if phone.startswith("+82"):
-            phone = "0" + phone[3:]
-        base = """FROM membership_members m JOIN membership_member_versions v
-          ON (v.organization_id,v.member_id,v.version)=(m.organization_id,m.id,m.current_version)
-          WHERE m.organization_id=:o AND v.active AND
-            (strpos(lower(v.name),lower(:q))>0 OR strpos(v.phone,:phone)>0)"""
-        args = {"o": org, "q": query, "phone": phone or query, "off": offset, "lim": limit}
+        base = ACTIVE_MEMBER_SOURCE + " AND" + MEMBER_SEARCH_MATCH
+        args = {"o": org, **search_parameters(query), "off": offset, "lim": limit}
         total = int(self.s.execute(text("SELECT count(*) " + base), args).scalar_one())
         rows = self.s.execute(
             text("SELECT m.id " + base + " ORDER BY m.created_at,m.id OFFSET :off LIMIT :lim"), args

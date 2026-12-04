@@ -97,6 +97,13 @@ class MemberInput(Input):
     home_branch_id: UUID
 
 
+class TrainerMemberSearch(Input):
+    query: str = Field(strict=True, min_length=1, max_length=200, repr=False)
+    exclude_zero: bool = Field(default=False, strict=True)
+    offset: int = Field(default=0, strict=True, ge=0, le=9223372036854775807)
+    limit: int = Field(default=25, strict=True, ge=1, le=100)
+
+
 class MemberUpdateInput(Input):
     operation_id: UUID
     expected_member_version: int = Field(strict=True, ge=1, le=9223372036854775807)
@@ -477,6 +484,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
                 "/api/v1/admin/pass-operations",
                 "/api/v1/admin/passes",
                 "/api/v1/admin/members",
+                "/api/v1/trainer/members",
                 "/api/v1/admin/member-operations",
                 "/api/v1/admin/member-home-operations",
                 "/api/v1/admin/products",
@@ -1897,6 +1905,48 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             )
         )
 
+    @router.get("/trainer/members")
+    def trainer_members(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        offset: Annotated[int, Query(ge=0, le=9223372036854775807)] = 0,
+        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+        exclude_zero: bool = False,
+    ) -> object:
+        workforce_query(request, {"offset", "limit", "exclude_zero"})
+        return asdict(
+            service(request).trainer_members(
+                read(request), offset, limit, exclude_zero, expected_actor=expected_actor
+            )
+        )
+
+    @router.post("/trainer/members/search")
+    def search_trainer_members(
+        request: Request, body: TrainerMemberSearch, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        auth, nonce = write(request)
+        return asdict(
+            service(request).trainer_members(
+                auth,
+                body.offset,
+                body.limit,
+                body.exclude_zero,
+                expected_actor=expected_actor,
+                query=body.query,
+                nonce=nonce,
+            )
+        )
+
+    @router.get("/trainer/members/{ident}")
+    def trainer_member(
+        request: Request, ident: UUID, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).trainer_member(read(request), ident, expected_actor=expected_actor)
+        )
+
     @router.get("/admin/member-branches")
     def member_branches(
         request: Request, expected_actor: ExpectedOperatorActor, offset: int = 0, limit: int = 25
@@ -2126,9 +2176,20 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
 <button disabled>설정</button></form><p id="result" role="status"></p><a href="/login">로그인</a>
 <script src="/trainer-account.js"></script></html>"""
 
+    @app.get("/trainer-members", response_class=HTMLResponse)
+    def trainer_members_page(request: Request) -> str:
+        _, trainer = service(request).principal(read(request))
+        if trainer is None or not trainer.active:
+            raise Rejected(403, "forbidden")
+        return TRAINER_MEMBER_PAGE
+
+    @app.get("/trainer-members.js")
+    def trainer_members_script(request: Request) -> Response:
+        return Response(TRAINER_MEMBER_SCRIPT, media_type="application/javascript")
+
     @app.get("/account", response_class=HTMLResponse)
     def self_account_page(request: Request) -> str:
-        caller, _ = service(request).principal(read(request))
+        caller, trainer = service(request).principal(read(request))
         page = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>내 계정</title>
@@ -2151,6 +2212,8 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
                 '<a id="pass-management-link" href="/pass-management">이용권 만료·횟수 관리</a>'
                 '<a id="branches-link" href="/branches">지점 관리</a>'
             )
+        if trainer is not None and trainer.active:
+            link += '<a id="trainer-members-link" href="/trainer-members">담당·지원 회원</a>'
         return page.replace("<h1>내 계정</h1>", "<h1>내 계정</h1>" + link)
 
     @app.get("/trainer-account.js")
@@ -4089,6 +4152,8 @@ label{display:block;margin:12px 0}
 input,select{display:block;width:100%;padding:8px}
 button{padding:8px;margin:4px;white-space:normal;overflow-wrap:anywhere}
 #members button{display:block;width:100%;text-align:left;margin:4px 0}
+#trainer-member-list button{display:block;width:100%;text-align:left;margin:4px 0}
+#trainer-member-exclude-zero{display:inline;width:auto}
 p,li,#selection{overflow-wrap:anywhere}
 fieldset{min-width:0}
 
@@ -4318,6 +4383,144 @@ $('branch-refresh').onclick=()=>list();
 $('branch-name-form').onsubmit=event=>{event.preventDefault();void save('name');};
 $('branch-contact-form').onsubmit=event=>{event.preventDefault();void save('contact');};
 stateForm.onsubmit=event=>{event.preventDefault();void save('state');};
+void list();
+})();
+"""
+
+
+TRAINER_MEMBER_PAGE = """<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>담당·지원 회원</title>
+<link rel="stylesheet" href="/members.css">
+<nav><a href="/account">내 계정</a></nav>
+<main>
+<h1>담당·지원 회원</h1>
+<form id="trainer-member-form" method="post">
+<label>회원 이름 또는 전화번호
+<input id="trainer-member-query" type="search" maxlength="200" autocomplete="off" disabled>
+</label>
+<button id="trainer-member-submit" disabled>검색</button>
+<label><input id="trainer-member-exclude-zero" type="checkbox" disabled>잔여 0인 회원 제외</label>
+</form>
+<ul id="trainer-member-list"></ul>
+<p id="trainer-member-page"></p>
+<button id="trainer-member-prev" type="button" disabled>이전</button>
+<button id="trainer-member-next" type="button" disabled>다음</button>
+<button id="trainer-member-refresh" type="button" disabled>목록 새로고침</button>
+<section id="trainer-member-detail" hidden>
+<h2 id="trainer-member-name"></h2>
+<dl><dt>전화번호</dt><dd id="trainer-member-phone"></dd></dl>
+</section>
+<p id="trainer-member-message" role="status"></p>
+</main>
+<script src="/trainer-members.js"></script>
+</html>
+"""
+
+TRAINER_MEMBER_SCRIPT = r"""'use strict';
+(()=>{
+const el=id=>document.getElementById('trainer-member-'+id),path='/trainer/members',size=25;
+const search=el('query'),filter=el('exclude-zero'),rows=el('list'),message=el('message');
+let owner=null,invalid=false,generation=0,offset=0,total=0,query='';
+function current(seq){return !invalid&&seq===generation;}
+function controls(){
+ const disabled=invalid||!owner;
+ for(const id of ['query','submit','exclude-zero','refresh'])el(id).disabled=disabled;
+ el('prev').disabled=disabled||offset===0;
+ el('next').disabled=disabled||offset+size>=total;
+}
+function clearDetail(){
+ el('detail').hidden=true;el('name').textContent='';el('phone').textContent='';
+}
+function clearResults(){
+ rows.replaceChildren();clearDetail();total=0;el('page').textContent='';controls();
+}
+function invalidate(){
+ invalid=true;generation++;offset=0;query='';search.value='';filter.checked=false;
+ clearResults();
+ message.textContent='현재 계정으로 조회할 수 없습니다. 내 계정 화면을 다시 열어 주세요.';
+}
+async function json(endpoint,options){
+ const response=await fetch('/api/v1'+endpoint,options);
+ if(!response.ok){
+  const error=Error('request');error.status=response.status;
+  error.detail=(await response.json().catch(()=>({}))).detail;
+  throw error;
+ }
+ return response.json();
+}
+function scope(me){
+ const trainer=me.roles.find(role=>role.role==='TRAINER');
+ return trainer?JSON.stringify([me.account_id,me.organization_id,trainer.trainer_id]):null;
+}
+async function actor(seq){
+ const before=scope(await json('/auth/me'));
+ if(!current(seq))return null;
+ if(!before||(owner&&owner.stamp!==before)){invalidate();return null;}
+ const token=await json('/auth/csrf',{headers:{'X-Y3-Client':'trainer-members'}});
+ const me=await json('/auth/me'),stamp=scope(me);
+ if(!current(seq))return null;
+ if(before!==stamp||(owner&&owner.nonce!==token.csrf_token)){invalidate();return null;}
+ if(!owner)owner={stamp,id:me.account_id,nonce:token.csrf_token};
+ return owner;
+}
+function failed(error,seq,fallback){
+ if(!current(seq))return;
+ if(error.status===401||error.status===403||error.detail==='actor_changed'){invalidate();return;}
+ clearResults();message.textContent=fallback;
+}
+async function list(){
+ if(invalid)return;
+ const seq=++generation;
+ clearResults();message.textContent='';
+ try{
+  const who=await actor(seq);if(!who)return;
+  const headers={'X-Y3-Expected-Actor':who.id};
+  const fields={offset,limit:size,exclude_zero:filter.checked};
+  const page=query?await json(path+'/search',{
+   method:'POST',headers:{...headers,'Content-Type':'application/json','X-CSRF-Token':who.nonce},
+   body:JSON.stringify({...fields,query})
+  }):await json(path+'?'+new URLSearchParams(fields),{headers});
+  if(!await actor(seq)||!current(seq))return;
+  total=page.total;
+  for(const member of page.items){
+   const row=document.createElement('li'),button=document.createElement('button');
+   const name=document.createElement('span');name.textContent=member.name;
+   button.type='button';button.append(name,document.createTextNode(' · '+member.phone));
+   button.onclick=()=>void show(member.id);
+   row.append(button);rows.append(row);
+  }
+  if(page.items.length)el('page').textContent=(offset+1)+'–'+(offset+page.items.length)+' / '+total;
+  else message.textContent='조회할 회원이 없습니다.';
+  controls();
+ }catch(error){failed(error,seq,'회원 목록을 다시 조회해 주세요.');}
+}
+async function show(id){
+ if(invalid)return;
+ const seq=++generation;
+ clearDetail();message.textContent='';
+ try{
+  const who=await actor(seq);if(!who)return;
+  const member=await json(path+'/'+encodeURIComponent(id),{headers:{'X-Y3-Expected-Actor':who.id}});
+  if(!await actor(seq)||!current(seq))return;
+  el('name').textContent=member.name;el('phone').textContent=member.phone;
+  el('detail').hidden=false;
+ }catch(error){failed(error,seq,'현재 회원 정보를 확인할 수 없습니다. 목록을 다시 조회해 주세요.');}
+}
+function searchFromStart(){offset=0;query=search.value.trim();void list();}
+search.oninput=()=>{generation++;offset=0;clearResults();message.textContent='';};
+el('form').onsubmit=event=>{event.preventDefault();searchFromStart();};
+filter.onchange=searchFromStart;
+el('refresh').onclick=searchFromStart;
+el('prev').onclick=()=>{offset-=size;void list();};
+el('next').onclick=()=>{offset+=size;void list();};
+addEventListener('pagehide',()=>{
+ generation++;offset=0;query='';search.value='';filter.checked=false;message.textContent='';
+ clearResults();
+});
+addEventListener('pageshow',event=>{if(event.persisted)void list();});
 void list();
 })();
 """

@@ -70,6 +70,8 @@ from y3management.membership.public import (
     MemberMoveAck,
     MemberPage,
     MemberResult,
+    TrainerMember,
+    TrainerMemberPage,
 )
 from y3management.organization.public import (
     AssignmentCandidate,
@@ -2118,6 +2120,51 @@ class Service:
             actor = w.roles.snapshot(a)
             result = w.membership.list(a.caller, offset, limit)
             w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def _trainer_member_actor(
+        self, w: Work, auth: str | None, expected_actor: UUID
+    ) -> tuple[Authentication, TrainerIdentityFact]:
+        a, fact = self._current_principal(w, auth)
+        if a.caller.account_id != expected_actor:
+            raise Rejected(409, "actor_changed")
+        if fact is None or not fact.active:
+            raise Rejected(403, "forbidden")
+        return a, fact
+
+    def trainer_members(
+        self,
+        auth: str | None,
+        offset: int,
+        limit: int,
+        exclude_zero: bool,
+        *,
+        expected_actor: UUID,
+        query: str | None = None,
+        nonce: str | None = None,
+    ) -> TrainerMemberPage:
+        with self.uow.open() as w:
+            a, trainer = self._trainer_member_actor(w, auth, expected_actor)
+            if query is not None:
+                w.iam.csrf(a, nonce)
+            snapshot = w.roles.snapshot(a)
+            org = a.caller.organization_id
+            ids = w.assignments.trainer_member_ids(org, trainer.trainer_id, exclude_zero)
+            result = w.membership.trainer_members(org, ids, query, offset, limit)
+            w.roles.confirm_actor(snapshot, self_change=False)
+            return result
+
+    def trainer_member(
+        self, auth: str | None, ident: UUID, *, expected_actor: UUID
+    ) -> TrainerMember:
+        with self.uow.open() as w:
+            a, trainer = self._trainer_member_actor(w, auth, expected_actor)
+            snapshot = w.roles.snapshot(a)
+            org = a.caller.organization_id
+            if not w.assignments.trainer_can_view_member(org, trainer.trainer_id, ident):
+                raise Rejected(404, "not_found")
+            result = w.membership.trainer_member(org, ident)
+            w.roles.confirm_actor(snapshot, self_change=False)
             return result
 
     def member_branches(

@@ -141,6 +141,93 @@ checks.old_home_actual404_keeps_current_member_support_and_submit=lateHome.statu
  latestCommand.operation_id!==baCommand.operation_id&&latestBody.current_support.member_id===secondMember&&
  latestBody.current_support.trainer_id===trainer&&latestBody.current_support.granted===true;
 await baContext.close();
+
+stage='trainer-members-setup';
+const visible=await api('/admin/members',{operation_id:await uuid(),name:'가상 다음 지원 회원',
+ phone:'01020000002',home_branch_id:a});
+if(visible.status!==200)throw Error();
+const thirdId=visible.body.current_member.id;
+const extraSupport=await api('/admin/members/'+thirdId+'/supports/'+trainer,{operation_id:await uuid(),
+ expected_support_version:0,expected_member_version:1,expected_trainer_version:1,desired_granted:true});
+if(extraSupport.status!==200)throw Error();
+const invite=await api('/admin/trainers/'+trainer+'/login-account',{operation_id:await uuid(),
+ login_id:'support.trainer'});
+if(invite.status!==201)throw Error();
+const trainerContext=await browser.newContext({ignoreHTTPSErrors:false,viewport:{width:390,height:844}}),
+ trPage=await trainerContext.newPage();
+await trPage.goto(invite.body.setup_link);await trPage.locator('#new-password').fill(cfg.branchPassword);
+const completion=trPage.waitForResponse(r=>r.request().method()==='POST'&&
+ r.url().endsWith('/auth/trainer-credentials/complete'));
+await trPage.locator('#trainer-setup button').click();if((await completion).status()!==204)throw Error();
+stage='trainer-members-account';
+await trPage.goto(cfg.origin+'/login');await trPage.locator('#identifier').fill('support.trainer');
+await trPage.locator('#password').fill(cfg.branchPassword);
+const login=trPage.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/auth/login'));
+await trPage.locator('#password-form button').click();
+if((await login).status()!==204)throw Error();
+await trPage.waitForURL('**/account');
+await trPage.locator('#trainer-members-link').click();await trPage.waitForURL('**/trainer-members');
+const viewList=trPage.locator('#trainer-member-list button'),search=trPage.locator('#trainer-member-query');
+const summary=trPage.locator('#trainer-member-detail'),phone=trPage.locator('#trainer-member-phone');
+const membersPath='/api/v1/trainer/members',searchPath=membersPath+'/search';
+const currentVisible=()=>viewList.getByText('가상 현재 지원 회원',{exact:true});
+const nextVisible=()=>viewList.getByText('가상 다음 지원 회원',{exact:true});
+await currentVisible().waitFor();await nextVisible().waitFor();
+checks.trainer_visibility_account_and_mobile=await viewList.count()===2&&
+ await trPage.evaluate(()=>isSecureContext&&document.documentElement.scrollWidth<=innerWidth)&&
+ await summary.isHidden()&&await viewList.filter({hasText:'01020000002'}).count()===1;
+
+stage='trainer-members-search';
+await search.fill('01020000001');
+const searched=trPage.waitForResponse(r=>r.url().endsWith(searchPath)&&r.request().method()==='POST');
+await trPage.locator('#trainer-member-submit').click();
+const found=await searched,foundBody=await found.json();
+await currentVisible().waitFor();
+checks.trainer_search_pii_stays_in_post_body=found.status()===200&&
+ found.headers()['cache-control']==='no-store'&&!found.url().includes('01020000001')&&
+ found.request().postDataJSON().query==='01020000001'&&foundBody.total===1&&
+ Object.keys(foundBody.items[0]).sort().join(',')==='id,name,phone'&&await viewList.count()===1;
+await search.fill('');await trPage.locator('#trainer-member-submit').click();await nextVisible().waitFor();
+
+stage='trainer-members-hold-previous-detail';
+const previousPath=membersPath+'/'+secondMember;
+const isPrevious=request=>request.method()==='GET'&&request.url().endsWith(previousPath);
+let routeEntered,releaseDetail;
+const routeReady=new Promise(resolve=>routeEntered=resolve);
+const detailGate=new Promise(resolve=>releaseDetail=resolve);releases.push(releaseDetail);
+await trPage.route('**'+previousPath,async route=>{
+ if(!isPrevious(route.request())){await route.fallback();return;}
+ routeEntered(route);await detailGate;
+},{times:1});
+const earlier=trPage.waitForRequest(isPrevious);
+await currentVisible().click();
+const earlierRequest=await earlier;
+const heldDetail=await routeReady;
+if(heldDetail.request()!==earlierRequest)throw Error();
+const actualPrevious=await heldDetail.fetch();
+if(actualPrevious.status()!==200||(await actualPrevious.json()).id!==secondMember)throw Error();
+await nextVisible().click();
+await trPage.waitForFunction(()=>document.querySelector('#trainer-member-phone').textContent==='01020000002');
+const dormant=await api('/admin/members/'+secondMember+'/deactivate',{
+ operation_id:await uuid(),expected_member_version:1});
+if(dormant.status!==200)throw Error();
+stage='trainer-members-deliver-previous-detail';
+const oldDelivered=earlierRequest.response();
+await heldDetail.fulfill({response:actualPrevious});releaseDetail();
+const delayed=await oldDelivered;
+await trPage.waitForLoadState('networkidle');
+checks.trainer_late_detail_keeps_selected_phone=delayed?.status()===200&&
+ (await delayed.json()).id===secondMember&&await phone.textContent()==='01020000002'&&
+ await trPage.locator('#trainer-member-name').textContent()==='가상 다음 지원 회원';
+stage='trainer-members-inactive-and-filter';
+await trPage.locator('#trainer-member-refresh').click();await nextVisible().waitFor();
+const denied=await api('/trainer/members/'+secondMember,undefined,trPage);
+checks.trainer_inactive_relation_hides_personal_data=denied.status===404&&
+ JSON.stringify(denied.body)===JSON.stringify({detail:'not_found'})&&await viewList.count()===1;
+await trPage.locator('#trainer-member-exclude-zero').check();
+await trPage.getByText('조회할 회원이 없습니다.',{exact:true}).waitFor();
+checks.trainer_remaining_filter_is_optional=await viewList.count()===0&&await summary.isHidden();
+await trainerContext.close();
 for(const key of required)if(checks[key]!==true)throw Error();
 fs.writeFileSync(path.join(R,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));
 }catch{console.error('WORKFORCE_BROWSER_FAILED stage='+stage);console.error('WORKFORCE_DIAGNOSTIC='+JSON.stringify(checks));process.exitCode=1;}

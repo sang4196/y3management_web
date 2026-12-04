@@ -58,6 +58,12 @@ class Assignments:
     def __init__(self, repository: AssignmentRepository) -> None:
         self.repo = repository
 
+    def trainer_member_ids(self, org: UUID, trainer: UUID, exclude_zero: bool) -> tuple[UUID, ...]:
+        return self.repo.trainer_member_ids(org, trainer, exclude_zero)
+
+    def trainer_can_view_member(self, org: UUID, trainer: UUID, member: UUID) -> bool:
+        return self.repo.trainer_can_view_member(org, trainer, member)
+
     def initialize(self, org: UUID, ident: UUID) -> None:
         self.repo.initialize(org, ident)
 
