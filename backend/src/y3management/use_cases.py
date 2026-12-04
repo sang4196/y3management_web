@@ -11,6 +11,7 @@ from uuid import UUID
 from y3management.audit.public import (
     BaseHistoryPage,
     BaseScheduleEvent,
+    BranchNameChanged,
     CompensationEvent,
     CompensationHistoryPage,
     Event,
@@ -68,7 +69,12 @@ from y3management.membership.public import (
     MemberPage,
     MemberResult,
 )
-from y3management.organization.public import AssignmentCandidate, Branch, BranchPage
+from y3management.organization.public import (
+    AssignmentCandidate,
+    Branch,
+    BranchNameState,
+    BranchPage,
+)
 from y3management.pt_operations.public import (
     AdjustmentCommand,
     AdjustmentResult,
@@ -376,6 +382,50 @@ class Service:
             w.audit.append(event("branch_create", a.caller, b.id, branch=b))
             w.roles.confirm_actor(actor_snapshot, self_change=False, touch=True)
             return b
+
+    def branch_name(
+        self, auth: str | None, ident: UUID, *, expected_actor: UUID
+    ) -> BranchNameState:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            result = w.organization.branch_name(a.caller, ident)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def rename_branch(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        ident: UUID,
+        expected_version: int,
+        name: str,
+        *,
+        expected_actor: UUID,
+    ) -> tuple[BranchNameState, bool]:
+        with self.uow.open() as w:
+            a = self._member_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            before, result = w.organization.rename_branch(caller, ident, expected_version, name)
+            changed = before.version != result.version
+            if changed:
+                w.audit.append_branch_name(
+                    BranchNameChanged(
+                        caller.organization_id,
+                        ident,
+                        caller.account_id,
+                        "MASTER" if caller.master else "BRANCH_ADMIN",
+                        None if caller.master else caller.branch_id,
+                        before.name,
+                        result.name,
+                        before.version,
+                        result.version,
+                    )
+                )
+            w.roles.confirm_actor(actor, self_change=False, touch=changed)
+            return result, changed
 
     def operator_candidate(
         self,

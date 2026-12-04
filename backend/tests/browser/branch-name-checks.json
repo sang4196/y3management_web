@@ -1,0 +1,11 @@
+[
+  "trusted_admin_entry",
+  "late_detail_preserves_current_selection",
+  "late_detail_error_preserves_current_selection",
+  "master_save_refreshes_current_values",
+  "mobile_long_name",
+  "cas_conflict_loads_current_without_retry",
+  "unknown_ack_checks_current_without_retry",
+  "branch_admin_own_scope_and_save",
+  "legacy_branch_details_unchanged"
+]

@@ -8,12 +8,20 @@ from uuid import UUID
 
 from y3management.iam.public import Caller
 
+BRANCH_NAME_MAX_LENGTH = 128
+MAX_BRANCH_VERSION = (1 << 63) - 1
+
 
 @dataclass(frozen=True)
 class Branch:
     id: UUID
     code: str
     name: str
+
+
+@dataclass(frozen=True)
+class BranchNameState(Branch):
+    version: int
 
 
 @dataclass(frozen=True)
@@ -63,6 +71,12 @@ class OrganizationPort(Protocol):
     def operator_branch(self, caller: Caller, ident: UUID) -> Branch: ...
 
     def get_branch(self, caller: Caller, branch_id: UUID) -> Branch: ...
+
+    def branch_name(self, caller: Caller, ident: UUID) -> BranchNameState: ...
+
+    def rename_branch(
+        self, caller: Caller, ident: UUID, expected_version: int, name: str
+    ) -> tuple[BranchNameState, BranchNameState]: ...
 
 
 @dataclass(frozen=True)

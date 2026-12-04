@@ -10,6 +10,7 @@ from y3management.iam.public import Caller
 from y3management.organization.public import (
     AssignmentCandidate,
     Branch,
+    BranchNameState,
     BranchPage,
     MemberBranchFact,
     ScopedBranchFact,
@@ -82,6 +83,31 @@ class Organization:
         if row is None:
             raise Rejected(404, "not_found")
         return Branch(*row)
+
+    def branch_name(self, org: UUID, ident: UUID, *, lock: bool = False) -> BranchNameState:
+        row = self.s.execute(
+            text(
+                "SELECT id,code,name,row_version FROM organization_branches "
+                "WHERE organization_id=:o AND id=:i" + (" FOR UPDATE" if lock else "")
+            ),
+            {"o": org, "i": ident},
+        ).first()
+        if row is None:
+            raise Rejected(404, "not_found")
+        return BranchNameState(*row)
+
+    def rename_branch(self, org: UUID, before: BranchNameState, name: str) -> BranchNameState:
+        row = self.s.execute(
+            text(
+                "UPDATE organization_branches SET name=:name,row_version=row_version+1 "
+                "WHERE organization_id=:o AND id=:i AND row_version=:v "
+                "RETURNING id,code,name,row_version"
+            ),
+            {"o": org, "i": before.id, "v": before.version, "name": name},
+        ).first()
+        if row is None:
+            raise Rejected(409, "conflict")
+        return BranchNameState(*row)
 
     def lock_scoped_branch(self, org: UUID, ident: UUID) -> ScopedBranchFact:
         row = self.s.execute(

@@ -6,8 +6,11 @@ from y3management.contracts import Rejected
 from y3management.iam.public import Caller
 from y3management.organization.infrastructure import Organization as Repository
 from y3management.organization.public import (
+    BRANCH_NAME_MAX_LENGTH,
+    MAX_BRANCH_VERSION,
     AssignmentCandidate,
     Branch,
+    BranchNameState,
     BranchPage,
     MemberBranchFact,
     ScopedBranchFact,
@@ -52,10 +55,40 @@ class Organization:
     def get_branch(self, caller: Caller, branch_id: UUID) -> Branch:
         return self._repo.get_branch(caller.organization_id, self._scope(caller), branch_id)
 
-    def lock_scoped_branch(self, caller: Caller, ident: UUID) -> ScopedBranchFact:
+    def _require_scoped_branch(self, caller: Caller, ident: UUID) -> None:
         scope = self._scope(caller)
         if scope is not None and scope != ident:
             raise Rejected(404, "not_found")
+
+    def branch_name(self, caller: Caller, ident: UUID) -> BranchNameState:
+        self._require_scoped_branch(caller, ident)
+        return self._repo.branch_name(caller.organization_id, ident)
+
+    def rename_branch(
+        self, caller: Caller, ident: UUID, expected_version: int, name: str
+    ) -> tuple[BranchNameState, BranchNameState]:
+        self._require_scoped_branch(caller, ident)
+        if (
+            not 1 <= expected_version <= MAX_BRANCH_VERSION
+            or not 1 <= len(name) <= BRANCH_NAME_MAX_LENGTH
+            or "\x00" in name
+        ):
+            raise Rejected(422, "invalid_request")
+        try:
+            name.encode("utf-8")
+        except UnicodeEncodeError:
+            raise Rejected(422, "invalid_request") from None
+        before = self._repo.branch_name(caller.organization_id, ident, lock=True)
+        if before.version != expected_version:
+            raise Rejected(409, "conflict")
+        if before.name == name:
+            return before, before
+        if before.version == MAX_BRANCH_VERSION:
+            raise Rejected(409, "conflict")
+        return before, self._repo.rename_branch(caller.organization_id, before, name)
+
+    def lock_scoped_branch(self, caller: Caller, ident: UUID) -> ScopedBranchFact:
+        self._require_scoped_branch(caller, ident)
         return self._repo.lock_scoped_branch(caller.organization_id, ident)
 
     def require_assignable(self, fact: ScopedBranchFact) -> None:

@@ -82,7 +82,22 @@ class OperatorAccountEvent:
     after_version: int
 
 
+@dataclass(frozen=True)
+class BranchNameChanged:
+    organization_id: UUID
+    branch_id: UUID
+    actor_id: UUID
+    actor_role: str
+    actor_branch: UUID | None
+    before_name: str
+    after_name: str
+    before_version: int
+    after_version: int
+
+
 class AuditPort(Protocol):
+    def append_branch_name(self, event: BranchNameChanged) -> None: ...
+
     def append_support(self, event: SupportChanged) -> None: ...
     def seal_support(self, org: UUID, operation: UUID, clock: datetime) -> None: ...
     def append_assignment(self, event: PassAssigned) -> None: ...

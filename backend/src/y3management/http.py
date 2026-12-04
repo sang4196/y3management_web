@@ -26,6 +26,7 @@ from y3management.iam.public import (
     TrainerRoleRequest,
 )
 from y3management.membership.public import MemberCommand, MemberValues
+from y3management.organization.public import BRANCH_NAME_MAX_LENGTH
 from y3management.pt_operations.public import (
     AdjustmentCommand,
     AssignmentCommand,
@@ -288,9 +289,17 @@ class Complete(Input):
     new_password: str = Field(min_length=1, max_length=512, repr=False)
 
 
+BranchName = Annotated[str, Field(min_length=1, max_length=BRANCH_NAME_MAX_LENGTH)]
+
+
 class NewBranch(Input):
     code: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_-]+$")
-    name: str = Field(min_length=1, max_length=128)
+    name: BranchName
+
+
+class BranchNameEdit(Input):
+    expected_version: str = Field(strict=True, pattern=r"^[1-9][0-9]{0,18}$")
+    name: BranchName
 
 
 class Issue(Input):
@@ -445,6 +454,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
     async def validation_error(request: Request, error: RequestValidationError) -> Response:
         if request.url.path.startswith(
             (
+                "/api/v1/admin/branches/",
                 "/api/v1/admin/pass-assignment-operations",
                 "/api/v1/admin/member-support-operations",
                 "/api/v1/admin/pass-adjustment-operations",
@@ -816,6 +826,30 @@ def attach(app: FastAPI, settings: Settings) -> None:
     def create_branch(request: Request, body: NewBranch) -> dict[str, object]:
         auth, nonce = write(request)
         return asdict(service(request).create_branch(auth, nonce, body.code, body.name))
+
+    @router.get("/admin/branches/{ident}/name")
+    def branch_name(
+        request: Request, ident: UUID, expected_actor: ExpectedOperatorActor
+    ) -> dict[str, object]:
+        if request.query_params:
+            raise Rejected(422, "invalid_request")
+        result = service(request).branch_name(read(request), ident, expected_actor=expected_actor)
+        return {**asdict(result), "version": str(result.version)}
+
+    @router.post("/admin/branches/{ident}/name")
+    def rename_branch(
+        request: Request, ident: UUID, body: BranchNameEdit, expected_actor: ExpectedOperatorActor
+    ) -> dict[str, object]:
+        if request.query_params:
+            raise Rejected(422, "invalid_request")
+        result, changed = service(request).rename_branch(
+            *write(request),
+            ident,
+            int(body.expected_version),
+            body.name,
+            expected_actor=expected_actor,
+        )
+        return {**asdict(result), "version": str(result.version), "changed": changed}
 
     def issued(result: tuple[Account, Setup]) -> dict[str, object]:
         account, setup = result
@@ -1910,12 +1944,26 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             )
         )
 
+    @app.get("/branches", response_class=HTMLResponse)
+    def branches_page(request: Request) -> str:
+        caller, _ = service(request).principal(read(request))
+        if not (caller.master or caller.branch_id):
+            raise Rejected(403, "forbidden")
+        return BRANCH_PAGE
+
+    @app.get("/branches.js")
+    def branches_script(request: Request) -> Response:
+        read(request)
+        return Response(BRANCH_SCRIPT, media_type="application/javascript")
+
     @app.get("/members", response_class=HTMLResponse)
     def members_page(request: Request) -> str:
         caller, _ = service(request).principal(read(request))
         if not (caller.master or caller.branch_id or caller.operator):
             raise Rejected(403, "forbidden")
-        return MEMBER_PAGE
+        if caller.master or caller.branch_id:
+            return MEMBER_PAGE
+        return MEMBER_PAGE.replace('<a href="/branches">지점</a>\n', "")
 
     @app.get("/pass-management")
     def pass_management_page() -> HTMLResponse:
@@ -2035,7 +2083,10 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             else ""
         )
         if caller.master or caller.branch_id:
-            link += '<a id="pass-management-link" href="/pass-management">이용권 만료·횟수 관리</a>'
+            link += (
+                '<a id="pass-management-link" href="/pass-management">이용권 만료·횟수 관리</a>'
+                '<a id="branches-link" href="/branches">지점 관리</a>'
+            )
         return page.replace("<h1>내 계정</h1>", "<h1>내 계정</h1>" + link)
 
     @app.get("/trainer-account.js")
@@ -3987,6 +4038,186 @@ MEMBER_STYLE += (
     " overflow-wrap:anywhere; margin:4px 0; }\n"
     "#support-selection,#support-message { overflow-wrap:anywhere; }\n"
 )
+
+BRANCH_PAGE = """<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>지점 관리</title>
+<link rel="stylesheet" href="/members.css">
+<nav aria-label="관리 메뉴"><a href="/account">내 계정</a><a href="/members">회원 관리</a></nav>
+<main>
+<h1>지점 관리</h1>
+<ul id="branch-list"></ul>
+<p id="branch-page"></p>
+<button id="branch-prev" type="button" disabled>이전</button>
+<button id="branch-next" type="button" disabled>다음</button>
+<button id="branch-refresh" type="button">목록 새로고침</button>
+<form id="branch-name-form" method="post">
+<fieldset id="branch-fields" disabled>
+<legend>지점명 수정</legend>
+<p id="branch-code"></p>
+<label>지점명 <input id="branch-name" required></label>
+<button id="branch-name-save">저장</button>
+</fieldset>
+</form>
+<p id="branch-message" role="status"></p>
+</main>
+<script src="/branches.js"></script>
+</html>"""
+
+
+BRANCH_SCRIPT = r"""'use strict';
+(()=>{
+const $=id=>document.getElementById(id);
+const branchList=$('branch-list'),nameInput=$('branch-name'),message=$('branch-message');
+const pageSize=50;
+let owner=null,selected=null,generation=0,offset=0,total=0,saving=false,invalid=false;
+
+function controls(){
+ const locked=invalid||saving;
+ $('branch-fields').disabled=locked||!selected;
+ $('branch-prev').disabled=locked||offset===0;
+ $('branch-next').disabled=locked||offset+pageSize>=total;
+ $('branch-refresh').disabled=locked;
+ for(const button of branchList.querySelectorAll('button'))button.disabled=locked;
+}
+function clearSelection(){
+ selected=null;nameInput.value='';$('branch-code').textContent='';controls();
+}
+function invalidate(){
+ invalid=true;generation++;clearSelection();branchList.replaceChildren();
+ $('branch-page').textContent='';
+ message.textContent='로그인 또는 관리 범위가 바뀌었습니다. 페이지를 다시 열어 주세요.';
+ controls();
+}
+async function json(path,options){
+ const response=await fetch('/api/v1'+path,options);
+ if(!response.ok){
+ const error=Error('request');error.status=response.status;
+ error.detail=(await response.json().catch(()=>({}))).detail;
+ throw error;
+ }
+ return response.json();
+}
+function scope(me){
+ const admin=me.roles.find(role=>role.role==='ADMIN');
+ return admin?JSON.stringify([me.account_id,me.organization_id,admin.scope,admin.branch_id]):null;
+}
+async function checkActor(){
+ if(invalid)throw Error('actor');
+ const before=scope(await json('/auth/me'));
+ const csrf=await json('/auth/csrf',{headers:{'X-Y3-Client':'branches'}});
+ const actor=await json('/auth/me'),stamp=scope(actor);
+ if(!stamp||before!==stamp||(owner&&(owner.stamp!==stamp||owner.nonce!==csrf.csrf_token))){
+ invalidate();throw Error('actor');
+ }
+ if(!owner)owner={id:actor.account_id,stamp,nonce:csrf.csrf_token};
+ return owner;
+}
+function current(version){return !invalid&&version===generation;}
+function authFailure(error){
+ if(error.message==='actor')return true;
+ if(error.status===401||error.status===403||error.detail==='actor_changed'){
+ invalidate();return true;
+ }
+ return false;
+}
+function label(branch){return branch.code+' · '+branch.name;}
+function publish(branch){
+ selected=branch;nameInput.value=branch.name;$('branch-code').textContent='코드 '+branch.code;
+ for(const button of branchList.querySelectorAll('button')){
+ if(button.dataset.branch===branch.id)button.textContent=label(branch);
+ }
+ controls();
+}
+function namePath(id){return '/admin/branches/'+encodeURIComponent(id)+'/name';}
+async function readName(id){
+ const actor=await checkActor();
+ const branch=await json(namePath(id),{headers:{'X-Y3-Expected-Actor':actor.id}});
+ await checkActor();
+ return branch;
+}
+async function show(id){
+ if(invalid||saving)return;
+ const version=++generation;clearSelection();message.textContent='';
+ try{
+ const branch=await readName(id);
+ if(current(version))publish(branch);
+ }catch(error){
+ if(current(version)&&!authFailure(error))message.textContent='지점 정보를 다시 조회해 주세요.';
+ }
+}
+async function list(){
+ if(invalid||saving)return;
+ const version=++generation;clearSelection();message.textContent='';
+ branchList.replaceChildren();$('branch-page').textContent='';
+ try{
+ await checkActor();
+ const page=await json('/branches?offset='+offset+'&limit='+pageSize);
+ await checkActor();
+ if(!current(version))return;
+ total=page.total;
+ for(const branch of page.items){
+ const button=document.createElement('button'),row=document.createElement('li');
+ button.type='button';button.textContent=label(branch);button.dataset.branch=branch.id;
+ button.onclick=()=>show(branch.id);
+ row.append(button);branchList.append(row);
+ }
+ $('branch-page').textContent=total+'개 · '+(Math.floor(offset/pageSize)+1)+'쪽';
+ controls();
+ }catch(error){
+ if(current(version)&&!authFailure(error))message.textContent='지점 목록을 다시 조회해 주세요.';
+ }
+}
+async function save(){
+ if(invalid||saving||!selected)return;
+ const name=nameInput.value;
+ if(!name||Array.from(name).length>128){
+ message.textContent='지점명은 1자 이상 128자 이하로 입력해 주세요.';return;
+ }
+ const snapshot=selected,version=generation;
+ saving=true;controls();message.textContent='';
+ try{
+ const actor=await checkActor();
+ const result=await json(namePath(snapshot.id),{
+ method:'POST',
+ headers:{'X-Y3-Expected-Actor':actor.id,'X-CSRF-Token':actor.nonce,
+ 'Content-Type':'application/json'},
+ body:JSON.stringify({expected_version:snapshot.version,name}),
+ });
+ await checkActor();
+ if(!current(version))return;
+ publish(result);
+ message.textContent=result.changed?'지점명을 변경했습니다.':'지점명이 같습니다.';
+ }catch(error){
+ if(!current(version)||authFailure(error))return;
+ if(error.status===422){
+ message.textContent='지점명과 입력값을 확인해 주세요.';return;
+ }
+ const conflict=error.status===409;
+ clearSelection();
+ try{
+ const branch=await readName(snapshot.id);
+ if(current(version)){
+ publish(branch);
+ message.textContent=conflict?'다른 변경 사항을 불러왔습니다. 현재 지점명을 확인해 주세요.':
+ '저장 결과를 확인할 수 없습니다. 현재 지점명을 확인해 주세요.';
+ }
+ }catch(refreshError){
+ if(current(version)&&!authFailure(refreshError))
+ message.textContent='저장 결과를 확인할 수 없습니다. 지점 목록을 다시 조회해 주세요.';
+ }
+ }finally{saving=false;controls();}
+}
+$('branch-prev').onclick=()=>{if(!saving&&offset){offset-=pageSize;void list();}};
+$('branch-next').onclick=()=>{if(!saving&&offset+pageSize<total){offset+=pageSize;void list();}};
+$('branch-refresh').onclick=()=>list();
+$('branch-name-form').onsubmit=event=>{event.preventDefault();void save();};
+void list();
+})();
+"""
+
 
 MEMBER_PAGE = """<!doctype html>
 <html lang="ko">
