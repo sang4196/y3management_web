@@ -13,6 +13,7 @@ from y3management.pt_operations.public import (
     CancellationReceipt,
     CancellationTarget,
     ManagedTraining,
+    SupportTraining,
 )
 
 SEOUL = ZoneInfo("Asia/Seoul")
@@ -46,6 +47,68 @@ class Cancellations:
                 r.cancelled,
             )
             for r in rows
+        )
+
+    def support_for_month(
+        self, org: UUID, trainer: UUID, month: date, offset: int, limit: int
+    ) -> tuple[SupportTraining, ...]:
+        args = {"org": org, "trainer": trainer, "month": month, "off": offset, "limit": limit}
+        rows = self.s.execute(
+            text("""SELECT id,trainer_id,member_id,month,performed_branch,
+          slot_start,recorded_at FROM pt_sessions
+          WHERE organization_id=:org AND trainer_id=:trainer AND month=:month AND support_pending
+          ORDER BY slot_start DESC,id LIMIT :limit OFFSET :off FOR SHARE"""),
+            args,
+        ).all()
+        # The read of cancellations takes a fresh snapshot after the source locks are acquired.
+        ids = [r.id for r in rows]
+        cancelled = set(
+            self.s.scalars(
+                text("""SELECT session_id FROM pt_session_cancellations
+            WHERE organization_id=:org AND session_id=ANY(CAST(:ids AS uuid[]))"""),
+                {"org": org, "ids": ids},
+            )
+        )
+        return tuple(
+            SupportTraining(
+                r.id,
+                r.trainer_id,
+                r.member_id,
+                r.month,
+                r.performed_branch,
+                r.slot_start.astimezone(SEOUL),
+                r.recorded_at.astimezone(SEOUL),
+                r.id in cancelled,
+            )
+            for r in rows
+        )
+
+    def support_training(self, org: UUID, trainer: UUID, session: UUID) -> SupportTraining:
+        args = {"org": org, "trainer": trainer, "id": session}
+        row = self.s.execute(
+            text("""SELECT id,trainer_id,member_id,month,performed_branch,slot_start,recorded_at
+          FROM pt_sessions WHERE organization_id=:org AND trainer_id=:trainer AND id=:id
+          AND support_pending FOR UPDATE"""),
+            args,
+        ).first()
+        if row is None:
+            raise Rejected(404, "not_found")
+        cancelled = bool(
+            self.s.scalar(
+                text("""SELECT EXISTS(SELECT FROM pt_session_cancellations
+          WHERE organization_id=:org AND session_id=:id)"""),
+                args,
+            )
+        )
+        return SupportTraining(
+            row.id,
+            row.trainer_id,
+            row.member_id,
+            row.month,
+            row.performed_branch,
+            row.slot_start.astimezone(SEOUL),
+            row.recorded_at.astimezone(SEOUL),
+            cancelled,
         )
 
     def target(self, caller: Caller, session: UUID) -> CancellationTarget:

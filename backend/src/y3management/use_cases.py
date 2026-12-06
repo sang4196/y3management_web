@@ -30,6 +30,7 @@ from y3management.audit.public import (
     PasswordEmergencyEvent,
     ProductEvent,
     RecordedTraining,
+    SupportAmountSaved,
     SupportChanged,
     TrainerHomeEvent,
     TrainerIdentityEvent,
@@ -142,9 +143,13 @@ from y3management.workforce.public import (
     CompensationResult,
     CompensationState,
     IssueTrainerPage,
+    ManagedSupportClass,
     ManagedTrainer,
     RegisterTrainer,
     RegistrationResult,
+    SupportAmount,
+    SupportAmountChange,
+    SupportAmountHistory,
     TrainerHomeRequest,
     TrainerHomeResult,
     TrainerIdentityFact,
@@ -2177,17 +2182,178 @@ class Service:
             w.roles.confirm_actor(snapshot, self_change=False)
             return result
 
-    def _cancellation_actor(self, w: Work, auth: str | None, expected: UUID) -> Authentication:
+    def _training_admin_actor(self, w: Work, auth: str | None, expected: UUID) -> Authentication:
         a = self._member_actor(w, auth, expected)
         if not (a.caller.master or a.caller.branch_id is not None):
             raise Rejected(403, "forbidden")
         return a
 
+    def support_pay_trainers(
+        self, auth: str | None, offset: int, limit: int, *, expected_actor: UUID
+    ) -> TrainerPage:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            result = w.workforce.list(a.caller, offset, limit)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def support_pay_classes(
+        self,
+        auth: str | None,
+        trainer: UUID,
+        month: date,
+        offset: int,
+        limit: int,
+        *,
+        expected_actor: UUID,
+    ) -> tuple[ManagedSupportClass, ...]:
+        if month.day != 1:
+            raise Rejected(422, "invalid_request")
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            self._trainer_scope(w, a.caller, trainer)
+            org = a.caller.organization_id
+            rows = w.cancellations.support_for_month(org, trainer, month, offset, limit)
+            amounts = w.support_amounts.current(org, [r.id for r in rows])
+            items = []
+            for r in rows:
+                current = amounts.get(r.id)
+                items.append(
+                    ManagedSupportClass(
+                        r.id,
+                        r.member_id,
+                        r.performed_branch,
+                        r.slot_start,
+                        "cancelled" if r.cancelled else "entered" if current else "pending",
+                        current[0] if current else 0,
+                        current[1] if current and not r.cancelled else None,
+                    )
+                )
+            w.roles.confirm_actor(actor, self_change=False)
+            return tuple(items)
+
+    def support_pay_history(
+        self,
+        auth: str | None,
+        trainer: UUID,
+        session_id: UUID,
+        offset: int,
+        limit: int,
+        *,
+        expected_actor: UUID,
+    ) -> tuple[SupportAmountHistory, ...]:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            self._trainer_scope(w, a.caller, trainer)
+            w.cancellations.support_training(a.caller.organization_id, trainer, session_id)
+            result = w.support_amounts.history(a.caller.organization_id, session_id, offset, limit)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def support_pay_status(
+        self,
+        auth: str | None,
+        trainer: UUID,
+        session_id: UUID,
+        operation: UUID,
+        expected: int,
+        *,
+        expected_actor: UUID,
+    ) -> str:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            self._trainer_scope(w, caller, trainer)
+            source = w.cancellations.support_training(caller.organization_id, trainer, session_id)
+            saved = w.support_amounts.receipt(caller, trainer, operation)
+            if saved is not None:
+                if saved.session_id != session_id:
+                    raise Rejected(404, "not_found")
+                status = "recorded"
+            else:
+                current = w.support_amounts.current(caller.organization_id, [session_id]).get(
+                    session_id
+                )
+                status = (
+                    "superseded"
+                    if source.cancelled or (current and current[0] > expected)
+                    else "pending"
+                )
+            w.roles.confirm_actor(actor, self_change=False)
+            return status
+
+    def support_pay_receipt(
+        self, auth: str | None, trainer: UUID, operation: UUID, *, expected_actor: UUID
+    ) -> SupportAmount:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            self._trainer_scope(w, a.caller, trainer)
+            result = w.support_amounts.receipt(a.caller, trainer, operation)
+            w.roles.confirm_actor(actor, self_change=False)
+            if result is None:
+                raise Rejected(404, "not_found")
+            return result
+
+    def save_support_pay(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        trainer: UUID,
+        session_id: UUID,
+        command: SupportAmountChange,
+        *,
+        expected_actor: UUID,
+    ) -> SupportAmount:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            fact = self._trainer_scope(w, caller, trainer)
+            command = w.support_amounts.canonical(command)
+            digest = w.support_amounts.digest(trainer, session_id, command)
+            source = w.cancellations.support_training(caller.organization_id, trainer, session_id)
+            existing = w.support_amounts.receipt(caller, trainer, command.operation_id, digest)
+            if existing:
+                w.roles.confirm_actor(actor, self_change=False)
+                return existing
+            if source.cancelled:
+                raise Rejected(409, "training_cancelled")
+            w.settlement.lock_unfinalized_month(caller.organization_id, trainer, source.month)
+            result = w.support_amounts.save(
+                caller,
+                fact,
+                session_id,
+                source.month,
+                source.performed_branch,
+                source.recorded_at,
+                command,
+                digest,
+                w.iam.now(),
+            )
+            w.audit.append_support_amount(
+                SupportAmountSaved(
+                    caller.organization_id,
+                    session_id,
+                    result.version,
+                    result.operation_id,
+                    caller.account_id,
+                    result.recorded_at,
+                )
+            )
+            w.roles.confirm_actor(actor, self_change=False, touch=True)
+            return result
+
     def cancellation_branches(
         self, auth: str | None, offset: int, limit: int, *, expected_actor: UUID
     ) -> BranchPage:
         with self.uow.open() as w:
-            a = self._cancellation_actor(w, auth, expected_actor)
+            a = self._training_admin_actor(w, auth, expected_actor)
             actor = w.roles.snapshot(a)
             result = w.organization.list_branches(a.caller, offset, limit)
             w.roles.confirm_actor(actor, self_change=False)
@@ -2204,7 +2370,7 @@ class Service:
         expected_actor: UUID,
     ) -> tuple[ManagedTraining, ...]:
         with self.uow.open() as w:
-            a = self._cancellation_actor(w, auth, expected_actor)
+            a = self._training_admin_actor(w, auth, expected_actor)
             actor = w.roles.snapshot(a)
             w.organization.get_branch(a.caller, branch)
             result = w.cancellations.day(a.caller.organization_id, branch, day, offset, limit)
@@ -2215,7 +2381,7 @@ class Service:
         self, auth: str | None, operation: UUID, *, expected_actor: UUID
     ) -> CancellationReceipt:
         with self.uow.open() as w:
-            a = self._cancellation_actor(w, auth, expected_actor)
+            a = self._training_admin_actor(w, auth, expected_actor)
             actor = w.roles.snapshot(a)
             result = w.cancellations.receipt(a.caller, operation)
             w.roles.confirm_actor(actor, self_change=False)
@@ -2234,7 +2400,7 @@ class Service:
         expected_actor: UUID,
     ) -> CancellationReceipt:
         with self.uow.open() as w:
-            a = self._cancellation_actor(w, auth, expected_actor)
+            a = self._training_admin_actor(w, auth, expected_actor)
             w.iam.csrf(a, nonce)
             actor = w.roles.snapshot(a)
             caller = a.caller
@@ -2255,6 +2421,9 @@ class Service:
                 caller.organization_id, target.trainer_id, target.month
             )
             result = w.cancellations.cancel(caller, target, operation, reason, w.iam.now())
+            w.support_amounts.void(
+                caller.organization_id, session_id, operation, result.cancelled_at
+            )
             w.audit.append_cancellation(
                 CancelledTraining(
                     caller.organization_id,

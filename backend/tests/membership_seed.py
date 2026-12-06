@@ -19,6 +19,15 @@ def prepare_revision_guard(connection: Connection, target: str) -> None:
     context = MigrationContext.configure(connection)
     if context.get_current_revision() == target:
         return
+    if context.get_current_revision() == "0035_support_compensation":
+        scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+        script = scripts.get_revision("0035_support_compensation")
+        assert script is not None
+        with Operations.context(context):
+            script.module.downgrade()
+        context.stamp(scripts, "0034_pt_session_cancellation")
+    if context.get_current_revision() == target:
+        return
     if context.get_current_revision() == "0034_pt_session_cancellation":
         scripts = ScriptDirectory.from_config(Config("alembic.ini"))
         script = scripts.get_revision("0034_pt_session_cancellation")

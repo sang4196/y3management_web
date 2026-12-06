@@ -375,6 +375,71 @@ checks.training_browser_close_after_reload_blocks_late_original=closedBeforeArri
  (await closedBeforeArrival.json()).status==='closed'&&later.status===410&&
  later.body.detail==='operation_closed'&&await closeReceipt.isHidden();
 
+stage='support-pay-entry';
+const supportId=(await past.json()).receipt.id,payMonth=dayValue.slice(0,7);
+const payBase='/admin/support-pay/trainers/'+trainer+'/sessions';
+await p.goto(cfg.origin+'/account');await p.locator('#support-pay-link').click();
+async function selectPay(id){
+ await p.locator('#trainer option[value="'+trainer+'"]').waitFor({state:'attached'});
+ await p.locator('#trainer').selectOption(trainer);await p.locator('#month').fill(payMonth);
+ await p.locator('#filters button').click();
+ await p.locator('button[data-session="'+id+'"]').click();await p.locator('#selected').waitFor();
+}
+await selectPay(supportId);
+if(!(await p.locator('#selected').textContent()).includes('미입력'))throw Error();
+await p.locator('#amount').fill('9'.repeat(8192));
+const oversized=p.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith(payBase+'/'+supportId));
+await p.locator('#save').click();const tooBig=await oversized;
+await p.getByText('요청 크기를 초과했습니다. 입력을 줄여 다시 저장하세요.',{exact:true}).waitFor();
+checks.support_pay_oversize_is_definitive=tooBig.status()===413&&await p.locator('#open').isHidden()&&
+ await p.locator('#amount').isEditable()&&await p.locator('#selected').isVisible();
+const missingRoute='**/api/v1'+payBase+'/'+supportId;
+let missingPay;
+await p.locator('#amount').fill('50000');
+await p.route(missingRoute,async route=>{missingPay=route.request().postDataJSON();
+ await route.abort('failed');},{times:1});
+await p.locator('#save').click();
+await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('결과를 확인할 수 없습니다'));
+const missingButton=p.locator('button[data-operation="'+missingPay.operation_id+'"]');
+await missingButton.click();await p.locator('#retry').waitFor();
+await p.locator('#retry-amount').fill('60000');await p.locator('#retry button').click();
+await p.getByText('처음 제출한 금액과 사유를 입력해 주세요.',{exact:true}).waitFor();
+await selectPay(supportId);
+await p.locator('#amount').fill('0');
+if(!await p.locator('#save').isDisabled())throw Error();
+await p.locator('#reason').fill('가상 지원 보상 제외');
+const payTarget='**/api/v1'+payBase+'/'+supportId;
+let zeroAck=false,firstAmountOperation,payWrites=0;
+const countPay=req=>{if(req.method()==='POST'&&req.url().endsWith(payBase+'/'+supportId)&&
+ req.postDataJSON().operation_id!==missingPay.operation_id)payWrites++;};
+p.on('request',countPay);
+await p.route(payTarget,async route=>{
+ firstAmountOperation=route.request().postDataJSON().operation_id;
+ const r=await route.fetch(),data=await r.json();zeroAck=r.status()===200&&data.amount_won==='0';
+ await route.abort('failed');},{times:1});
+await p.locator('#save').click();
+await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('결과를 확인할 수 없습니다'));
+await p.reload();await p.locator('button[data-operation="'+firstAmountOperation+'"]').click();
+await p.getByText('이전 요청으로 저장되었습니다.',{exact:true}).waitFor();
+await selectPay(supportId);
+checks.support_pay_zero_and_lost_ack=zeroAck&&payWrites===1&&await p.locator('#amount').inputValue()==='0'&&
+ (await p.locator('#selected').innerText()).includes('0원');
+await missingButton.click();
+await p.getByText('수업 상태가 변경되어 이전 요청은 반영될 수 없습니다.',{exact:true}).waitFor();
+checks.support_pay_obsolete_request_cannot_overwrite=await missingButton.count()===0&&
+ (await api(payBase+'/'+supportId,missingPay)).status===409;
+await selectPay(supportId);
+const exactWon='9007199254740993123456789012345678901234567890';
+await p.locator('#amount').fill(exactWon);
+if(!await p.locator('#save').isDisabled())throw Error();
+await p.locator('#reason').fill('가상 조정');await p.locator('#save').click();
+await p.getByText('지원 수업 보상 금액을 저장했습니다.',{exact:true}).waitFor();
+await selectPay(supportId);
+checks.support_pay_exact_correction_history=await p.locator('#amount').inputValue()===exactWon&&
+ (await p.locator('#changes').innerText()).includes('0 → '+exactWon+'원')&&payWrites===2&&
+ await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+p.off('request',countPay);
+
 stage='admin-training-cancel';
 await p.goto(cfg.origin+'/account');
 await p.locator('#training-cancellations-link').click();
@@ -445,6 +510,11 @@ await p.waitForFunction(()=>document.querySelector('#message').textContent.inclu
 checks.cancellation_uncertain_keeps_receipt_across_new_work_and_actor=actorIsolated&&
  await archived.count()===0&&await p.locator('#check').isHidden();
 
+stage='cancelled-support-pay-history';
+await p.goto(cfg.origin+'/support-pay');await selectPay(supportId);
+checks.support_pay_cancelled_keeps_history_only=await p.locator('#pay').isHidden()&&
+ (await p.locator('#selected').innerText()).includes('취소됨')&&
+ (await p.locator('#changes').innerText()).includes(exactWon);
 await trainerContext.close();
 for(const key of required)if(checks[key]!==true)throw Error();
 fs.writeFileSync(path.join(R,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));

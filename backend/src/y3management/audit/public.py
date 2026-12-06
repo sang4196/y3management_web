@@ -152,7 +152,19 @@ class CancelledTraining:
     cancelled_at: datetime
 
 
+@dataclass(frozen=True)
+class SupportAmountSaved:
+    organization_id: UUID
+    session_id: UUID
+    version: int
+    operation_id: UUID
+    actor_id: UUID
+    recorded_at: datetime
+
+
 class AuditPort(Protocol):
+    def append_support_amount(self, event: SupportAmountSaved) -> None: ...
+
     def append_cancellation(self, event: CancelledTraining) -> None: ...
 
     def recording_branch_origin(self, org: UUID, branch: UUID) -> HistoryFact[bool] | None: ...

@@ -40,6 +40,7 @@ from y3management.pt_operations.public import (
     TrainingCommand,
     TrainingOrderRequired,
 )
+from y3management.support_pay_ui import SUPPORT_PAY_PAGE, SUPPORT_PAY_SCRIPT
 from y3management.training_cancellation_ui import CANCELLATION_PAGE, CANCELLATION_SCRIPT
 from y3management.use_cases import Service
 from y3management.workforce.public import (
@@ -47,6 +48,7 @@ from y3management.workforce.public import (
     BaseQuery,
     CompensationRequest,
     RegisterTrainer,
+    SupportAmountChange,
     TrainerHomeRequest,
     TrainerStateRequest,
 )
@@ -93,6 +95,17 @@ class BodyLimit:
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+PageOffset = Annotated[int, Query(ge=0, le=9223372036854775807)]
+PageLimit = Annotated[int, Query(ge=1, le=100)]
+
+
+class SupportPayInput(Input):
+    operation_id: UUID
+    expected_version: int = Field(strict=True, ge=0, lt=9223372036854775807)
+    amount_won: str = Field(strict=True, repr=False)
+    reason: str = Field(default="", strict=True, repr=False)
 
 
 class CancellationInput(Input):
@@ -507,6 +520,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
                 "/api/v1/trainer/members",
                 "/api/v1/trainer/training",
                 "/api/v1/admin/training-cancellations/",
+                "/api/v1/admin/support-pay/",
                 "/api/v1/admin/member-operations",
                 "/api/v1/admin/member-home-operations",
                 "/api/v1/admin/products",
@@ -1927,6 +1941,105 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             )
         )
 
+    @router.get("/admin/support-pay/trainers")
+    def support_pay_trainers(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        offset: PageOffset = 0,
+        limit: PageLimit = 25,
+    ) -> object:
+        workforce_query(request, {"offset", "limit"})
+        return asdict(
+            service(request).support_pay_trainers(
+                read(request), offset, limit, expected_actor=expected_actor
+            )
+        )
+
+    @router.get("/admin/support-pay/trainers/{trainer}/sessions")
+    def support_pay_classes(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        month: date,
+        offset: PageOffset = 0,
+        limit: PageLimit = 25,
+    ) -> object:
+        workforce_query(request, {"month", "offset", "limit"})
+        return [
+            asdict(row)
+            for row in service(request).support_pay_classes(
+                read(request), trainer, month, offset, limit, expected_actor=expected_actor
+            )
+        ]
+
+    @router.get("/admin/support-pay/trainers/{trainer}/sessions/{session_id}/history")
+    def support_pay_history(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        session_id: UUID,
+        offset: PageOffset = 0,
+        limit: PageLimit = 25,
+    ) -> object:
+        workforce_query(request, {"offset", "limit"})
+        return [
+            asdict(row)
+            for row in service(request).support_pay_history(
+                read(request), trainer, session_id, offset, limit, expected_actor=expected_actor
+            )
+        ]
+
+    @router.get("/admin/support-pay/trainers/{trainer}/operations/{operation}/status")
+    def support_pay_status(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        operation: UUID,
+        session_id: UUID,
+        expected_version: PageOffset,
+    ) -> object:
+        workforce_query(request, {"session_id", "expected_version"})
+        return {
+            "status": service(request).support_pay_status(
+                read(request),
+                trainer,
+                session_id,
+                operation,
+                expected_version,
+                expected_actor=expected_actor,
+            )
+        }
+
+    @router.get("/admin/support-pay/trainers/{trainer}/operations/{operation}")
+    def support_pay_receipt(
+        request: Request, expected_actor: ExpectedOperatorActor, trainer: UUID, operation: UUID
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).support_pay_receipt(
+                read(request), trainer, operation, expected_actor=expected_actor
+            )
+        )
+
+    @router.post("/admin/support-pay/trainers/{trainer}/sessions/{session_id}")
+    def save_support_pay(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        session_id: UUID,
+        body: SupportPayInput,
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).save_support_pay(
+                *write(request),
+                trainer,
+                session_id,
+                SupportAmountChange(**body.model_dump()),
+                expected_actor=expected_actor,
+            )
+        )
+
     @router.get("/admin/training-cancellations/branches")
     def cancellation_branches(
         request: Request,
@@ -2307,6 +2420,17 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
 <button disabled>설정</button></form><p id="result" role="status"></p><a href="/login">로그인</a>
 <script src="/trainer-account.js"></script></html>"""
 
+    @app.get("/support-pay", response_class=HTMLResponse)
+    def support_pay_page(request: Request) -> str:
+        caller = service(request).me(read(request))
+        if not (caller.master or caller.branch_id):
+            raise Rejected(403, "forbidden")
+        return SUPPORT_PAY_PAGE
+
+    @app.get("/support-pay.js")
+    def support_pay_script() -> Response:
+        return Response(SUPPORT_PAY_SCRIPT, media_type="application/javascript")
+
     @app.get("/training-cancellations", response_class=HTMLResponse)
     def training_cancellation_page(request: Request) -> str:
         caller = service(request).me(read(request))
@@ -2352,6 +2476,7 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
         if caller.master or caller.branch_id:
             link += (
                 '<a id="pass-management-link" href="/pass-management">이용권 만료·횟수 관리</a>'
+                '<a id="support-pay-link" href="/support-pay">지원 수업 보상</a>'
                 '<a id="training-cancellations-link" href="/training-cancellations">'
                 "PT 진행 취소</a>"
                 '<a id="branches-link" href="/branches">지점 관리</a>'
@@ -2513,6 +2638,7 @@ if(identity.roles.some(r=>r.role==='ADMIN'||r.role==='OPERATOR')){
  document.getElementById('passes-link')?.remove();
  const passes=document.createElement('a');passes.id='passes-link';passes.href='/passes';
  passes.textContent='이용권 발급';out.after(passes);}
+document.getElementById('support-pay-link')?.remove();
 document.getElementById('training-cancellations-link')?.remove();
 document.getElementById('pass-management-link')?.remove();
 if(identity.roles.some(r=>r.role==='ADMIN')){
@@ -2520,7 +2646,9 @@ if(identity.roles.some(r=>r.role==='ADMIN')){
  management.href='/pass-management';management.textContent='이용권 만료·횟수 관리';
  out.after(management);
  const cancel=document.createElement('a');cancel.id='training-cancellations-link';
- cancel.href='/training-cancellations';cancel.textContent='PT 진행 취소';out.after(cancel);}
+ cancel.href='/training-cancellations';cancel.textContent='PT 진행 취소';out.after(cancel);
+ const pay=document.createElement('a');pay.id='support-pay-link';pay.href='/support-pay';
+ pay.textContent='지원 수업 보상';out.after(pay);}
 const old=document.getElementById('lifecycle-link');if(old)old.remove();
 if(identity.capabilities.includes('accounts:manage')){
  document.getElementById('products-link')?.remove();

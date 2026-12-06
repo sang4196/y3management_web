@@ -62,7 +62,8 @@ from y3management.settlement.infrastructure import Settlement
 from y3management.settlement.public import SettlementPort
 from y3management.workforce.application import Workforce
 from y3management.workforce.infrastructure import Repository as WorkforceRepository
-from y3management.workforce.public import WorkforcePort
+from y3management.workforce.public import SupportAmountPort, WorkforcePort
+from y3management.workforce.support_amounts import SupportAmounts
 
 
 @dataclass(frozen=True)
@@ -75,6 +76,7 @@ class Work:
     emergency: EmergencyPort
     handoff: HandoffPort
     workforce: WorkforcePort
+    support_amounts: SupportAmountPort
     roles: TrainerRolesPort
     operators: OperatorRolesPort
     catalog: CatalogPort
@@ -127,6 +129,7 @@ class UnitOfWork:
                     Emergency(iam),
                     Handoff(Emergency(iam)),
                     Workforce(WorkforceRepository(session)),
+                    SupportAmounts(session),
                     TrainerRoles(iam),
                     OperatorRoles(iam),
                     Catalog(CatalogRepository(session)),

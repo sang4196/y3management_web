@@ -33,6 +33,7 @@ from y3management.audit.public import (
     PasswordEmergencyEvent,
     ProductEvent,
     RecordedTraining,
+    SupportAmountSaved,
     SupportChanged,
     TrainerHomeEvent,
     TrainerIdentityEvent,
@@ -64,6 +65,14 @@ class Audit:
             {"o": org, "b": branch},
         )
         return tuple(BranchOperatingEvent(*row) for row in rows)
+
+    def append_support_amount(self, event: SupportAmountSaved) -> None:
+        self.s.execute(
+            text("""INSERT INTO audit_support_amount_events
+            (organization_id,session_id,version,operation_id,actor_id,recorded_at)
+            VALUES(:organization_id,:session_id,:version,:operation_id,:actor_id,:recorded_at)"""),
+            asdict(event),
+        )
 
     def append_cancellation(self, event: CancelledTraining) -> None:
         self.s.execute(

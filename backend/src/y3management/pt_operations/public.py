@@ -632,7 +632,24 @@ class CancellationReceipt:
     cancelled_at: datetime
 
 
+@dataclass(frozen=True)
+class SupportTraining:
+    id: UUID
+    trainer_id: UUID
+    member_id: UUID
+    month: date
+    performed_branch: UUID
+    slot_start: datetime
+    recorded_at: datetime
+    cancelled: bool
+
+
 class CancellationPort(Protocol):
+    def support_for_month(
+        self, org: UUID, trainer: UUID, month: date, offset: int, limit: int
+    ) -> tuple[SupportTraining, ...]: ...
+    def support_training(self, org: UUID, trainer: UUID, session: UUID) -> SupportTraining: ...
+
     def day(
         self, org: UUID, branch: UUID, day: date, offset: int, limit: int
     ) -> tuple[ManagedTraining, ...]: ...

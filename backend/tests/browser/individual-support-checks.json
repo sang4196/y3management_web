@@ -28,5 +28,10 @@
   "training_browser_close_after_reload_blocks_late_original",
   "cancellation_admin_finds_actual_performed_class",
   "cancellation_lost_ack_reload_single_write",
-  "cancellation_uncertain_keeps_receipt_across_new_work_and_actor"
+  "cancellation_uncertain_keeps_receipt_across_new_work_and_actor",
+  "support_pay_zero_and_lost_ack",
+  "support_pay_exact_correction_history",
+  "support_pay_cancelled_keeps_history_only",
+  "support_pay_obsolete_request_cannot_overwrite",
+  "support_pay_oversize_is_definitive"
 ]

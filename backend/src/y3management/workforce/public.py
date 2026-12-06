@@ -63,6 +63,72 @@ class RegistrationResult:
     created: bool
 
 
+@dataclass(frozen=True, repr=False)
+class SupportAmount:
+    session_id: UUID
+    operation_id: UUID
+    version: int
+    amount_won: str
+    actor_id: UUID
+    recorded_at: datetime
+
+
+@dataclass(frozen=True, repr=False)
+class SupportAmountChange:
+    operation_id: UUID
+    expected_version: int
+    amount_won: str
+    reason: str
+
+
+@dataclass(frozen=True, repr=False)
+class SupportAmountHistory:
+    version: int
+    before_won: str | None
+    amount_won: str
+    actor_id: UUID
+    actor_role: str
+    home_branch: UUID
+    reason: str
+    recorded_at: datetime
+
+
+@dataclass(frozen=True, repr=False)
+class ManagedSupportClass:
+    id: UUID
+    member_id: UUID
+    performed_branch: UUID
+    slot_start: datetime
+    status: Literal["pending", "entered", "cancelled"]
+    version: int
+    amount_won: str | None
+
+
+class SupportAmountPort(Protocol):
+    def canonical(self, command: SupportAmountChange) -> SupportAmountChange: ...
+    def current(self, org: UUID, sessions: list[UUID]) -> dict[UUID, tuple[int, str]]: ...
+    def receipt(
+        self, caller: Caller, trainer: UUID, operation: UUID, digest: bytes | None = None
+    ) -> SupportAmount | None: ...
+    def digest(self, trainer: UUID, session: UUID, command: SupportAmountChange) -> bytes: ...
+    def save(
+        self,
+        caller: Caller,
+        fact: TrainerIdentityFact,
+        session: UUID,
+        month: date,
+        branch: UUID,
+        source_at: datetime,
+        command: SupportAmountChange,
+        digest: bytes,
+        at: datetime,
+    ) -> SupportAmount: ...
+    def history(
+        self, org: UUID, session: UUID, offset: int, limit: int
+    ) -> tuple[SupportAmountHistory, ...]: ...
+    def void(self, org: UUID, session: UUID, cancellation: UUID, at: datetime) -> None: ...
+
+
 class WorkforcePort(Protocol):
     def recording_trainer(self, fact: TrainerIdentityFact) -> TrainerParticipation: ...
     def assignment_trainer(
