@@ -40,6 +40,7 @@ from y3management.pt_operations.public import (
     TrainingCommand,
     TrainingOrderRequired,
 )
+from y3management.training_cancellation_ui import CANCELLATION_PAGE, CANCELLATION_SCRIPT
 from y3management.use_cases import Service
 from y3management.workforce.public import (
     BaseCommand,
@@ -92,6 +93,11 @@ class BodyLimit:
 
 class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
+
+
+class CancellationInput(Input):
+    operation_id: UUID
+    reason: str = Field(strict=True, repr=False)
 
 
 class MemberInput(Input):
@@ -500,6 +506,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
                 "/api/v1/admin/members",
                 "/api/v1/trainer/members",
                 "/api/v1/trainer/training",
+                "/api/v1/admin/training-cancellations/",
                 "/api/v1/admin/member-operations",
                 "/api/v1/admin/member-home-operations",
                 "/api/v1/admin/products",
@@ -1920,6 +1927,66 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             )
         )
 
+    @router.get("/admin/training-cancellations/branches")
+    def cancellation_branches(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        offset: Annotated[int, Query(ge=0, le=9223372036854775807)] = 0,
+        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    ) -> object:
+        workforce_query(request, {"offset", "limit"})
+        return asdict(
+            service(request).cancellation_branches(
+                read(request), offset, limit, expected_actor=expected_actor
+            )
+        )
+
+    @router.get("/admin/training-cancellations/sessions")
+    def managed_training(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        branch: UUID,
+        day: date,
+        offset: Annotated[int, Query(ge=0, le=9223372036854775807)] = 0,
+        limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    ) -> object:
+        workforce_query(request, {"branch", "day", "offset", "limit"})
+        return [
+            asdict(row)
+            for row in service(request).managed_training(
+                read(request), branch, day, offset, limit, expected_actor=expected_actor
+            )
+        ]
+
+    @router.get("/admin/training-cancellations/operations/{operation}")
+    def cancellation_receipt(
+        request: Request, expected_actor: ExpectedOperatorActor, operation: UUID
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).cancellation_receipt(
+                read(request), operation, expected_actor=expected_actor
+            )
+        )
+
+    @router.post("/admin/training-cancellations/sessions/{session_id}")
+    def cancel_training(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        session_id: UUID,
+        body: CancellationInput,
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).cancel_training(
+                *write(request),
+                body.operation_id,
+                session_id,
+                body.reason,
+                expected_actor=expected_actor,
+            )
+        )
+
     @router.get("/trainer/training/branches")
     def training_branches(request: Request, expected_actor: ExpectedOperatorActor) -> object:
         workforce_query(request, set())
@@ -2240,6 +2307,17 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
 <button disabled>설정</button></form><p id="result" role="status"></p><a href="/login">로그인</a>
 <script src="/trainer-account.js"></script></html>"""
 
+    @app.get("/training-cancellations", response_class=HTMLResponse)
+    def training_cancellation_page(request: Request) -> str:
+        caller = service(request).me(read(request))
+        if not (caller.master or caller.branch_id):
+            raise Rejected(403, "forbidden")
+        return CANCELLATION_PAGE
+
+    @app.get("/training-cancellations.js")
+    def training_cancellation_script() -> Response:
+        return Response(CANCELLATION_SCRIPT, media_type="application/javascript")
+
     @app.get("/trainer-members", response_class=HTMLResponse)
     def trainer_members_page(request: Request) -> str:
         _, trainer = service(request).principal(read(request))
@@ -2274,6 +2352,8 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
         if caller.master or caller.branch_id:
             link += (
                 '<a id="pass-management-link" href="/pass-management">이용권 만료·횟수 관리</a>'
+                '<a id="training-cancellations-link" href="/training-cancellations">'
+                "PT 진행 취소</a>"
                 '<a id="branches-link" href="/branches">지점 관리</a>'
             )
         if trainer is not None and trainer.active:
@@ -2433,11 +2513,14 @@ if(identity.roles.some(r=>r.role==='ADMIN'||r.role==='OPERATOR')){
  document.getElementById('passes-link')?.remove();
  const passes=document.createElement('a');passes.id='passes-link';passes.href='/passes';
  passes.textContent='이용권 발급';out.after(passes);}
+document.getElementById('training-cancellations-link')?.remove();
 document.getElementById('pass-management-link')?.remove();
 if(identity.roles.some(r=>r.role==='ADMIN')){
  const management=document.createElement('a');management.id='pass-management-link';
  management.href='/pass-management';management.textContent='이용권 만료·횟수 관리';
- out.after(management);}
+ out.after(management);
+ const cancel=document.createElement('a');cancel.id='training-cancellations-link';
+ cancel.href='/training-cancellations';cancel.textContent='PT 진행 취소';out.after(cancel);}
 const old=document.getElementById('lifecycle-link');if(old)old.remove();
 if(identity.capabilities.includes('accounts:manage')){
  document.getElementById('products-link')?.remove();

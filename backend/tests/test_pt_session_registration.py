@@ -451,13 +451,14 @@ with TestClient(create_app(load_settings()),base_url=ORIGIN) as c:
         # Compare all 0032 columns and separately prove that no legacy debit points at a PT.
         migrated["pt_pass_balance_versions"] = session.execute(
             text("""SELECT md5(coalesce(string_agg(legacy_row,',' ORDER BY legacy_row),''))
-              FROM (SELECT (to_jsonb(v)-'source_pt_session_id')::text AS legacy_row
+              FROM (SELECT (to_jsonb(v)-'source_pt_session_id'-'source_cancellation_id')::text
+                   AS legacy_row
                 FROM pt_pass_balance_versions v) AS versions""")
         ).scalar_one()
         assert (
             session.scalar(
                 text("""SELECT count(*) FROM pt_pass_balance_versions
-              WHERE source_pt_session_id IS NOT NULL""")
+              WHERE source_pt_session_id IS NOT NULL OR source_cancellation_id IS NOT NULL""")
             )
             == 0
         )

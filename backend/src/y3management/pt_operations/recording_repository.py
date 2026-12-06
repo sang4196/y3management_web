@@ -67,7 +67,7 @@ class Recordings:
             text("""SELECT count(*) AS n, max(recorded_at) AS latest,
                 sha256(convert_to(
                     string_agg(confirmation_nonce::text,',' ORDER BY id),'UTF8')) AS digest
-              FROM pt_sessions WHERE organization_id=:org AND trainer_id=:trainer
+              FROM pt_effective_sessions WHERE organization_id=:org AND trainer_id=:trainer
                 AND member_id=:member AND performed_branch=:branch AND slot_start=:slot"""),
             {"org": org, "trainer": trainer, "member": member, "branch": branch, "slot": slot},
         ).one()

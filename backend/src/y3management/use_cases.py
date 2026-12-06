@@ -2,9 +2,10 @@
 
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import asdict, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -14,6 +15,7 @@ from y3management.audit.public import (
     BranchContactChanged,
     BranchNameChanged,
     BranchStateChanged,
+    CancelledTraining,
     CompensationEvent,
     CompensationHistoryPage,
     Event,
@@ -91,10 +93,12 @@ from y3management.pt_operations.public import (
     AssignmentPassDetail,
     AssignmentPassPage,
     AssignmentResult,
+    CancellationReceipt,
     CatalogCommand,
     CatalogResult,
     IssueCommand,
     IssueResult,
+    ManagedTraining,
     PassState,
     PassStateCommand,
     PassStatePage,
@@ -2173,6 +2177,99 @@ class Service:
             w.roles.confirm_actor(snapshot, self_change=False)
             return result
 
+    def _cancellation_actor(self, w: Work, auth: str | None, expected: UUID) -> Authentication:
+        a = self._member_actor(w, auth, expected)
+        if not (a.caller.master or a.caller.branch_id is not None):
+            raise Rejected(403, "forbidden")
+        return a
+
+    def cancellation_branches(
+        self, auth: str | None, offset: int, limit: int, *, expected_actor: UUID
+    ) -> BranchPage:
+        with self.uow.open() as w:
+            a = self._cancellation_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            result = w.organization.list_branches(a.caller, offset, limit)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def managed_training(
+        self,
+        auth: str | None,
+        branch: UUID,
+        day: date,
+        offset: int,
+        limit: int,
+        *,
+        expected_actor: UUID,
+    ) -> tuple[ManagedTraining, ...]:
+        with self.uow.open() as w:
+            a = self._cancellation_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            w.organization.get_branch(a.caller, branch)
+            result = w.cancellations.day(a.caller.organization_id, branch, day, offset, limit)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def cancellation_receipt(
+        self, auth: str | None, operation: UUID, *, expected_actor: UUID
+    ) -> CancellationReceipt:
+        with self.uow.open() as w:
+            a = self._cancellation_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            result = w.cancellations.receipt(a.caller, operation)
+            w.roles.confirm_actor(actor, self_change=False)
+            if result is None:
+                raise Rejected(404, "not_found")
+            return result
+
+    def cancel_training(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        operation: UUID,
+        session_id: UUID,
+        reason: str,
+        *,
+        expected_actor: UUID,
+    ) -> CancellationReceipt:
+        with self.uow.open() as w:
+            a = self._cancellation_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            if any(unicodedata.category(c) in {"Cc", "Cs"} for c in reason):
+                raise Rejected(422, "invalid_request")
+            reason = reason.strip()
+            if not 1 <= len(reason) <= 200:
+                raise Rejected(422, "invalid_request")
+            target = w.cancellations.target(caller, session_id)
+            previous = w.cancellations.receipt(caller, operation, session_id, reason)
+            if previous is not None:
+                w.roles.confirm_actor(actor, self_change=False)
+                return previous
+            if target.cancelled:
+                raise Rejected(409, "training_already_cancelled")
+            w.cancellations.lock_pass(caller.organization_id, target.pass_id)
+            w.settlement.lock_unfinalized_month(
+                caller.organization_id, target.trainer_id, target.month
+            )
+            result = w.cancellations.cancel(caller, target, operation, reason, w.iam.now())
+            w.audit.append_cancellation(
+                CancelledTraining(
+                    caller.organization_id,
+                    operation,
+                    session_id,
+                    caller.account_id,
+                    "MASTER" if caller.master else "BRANCH_ADMIN",
+                    target.performed_branch,
+                    reason,
+                    result.cancelled_at,
+                )
+            )
+            w.roles.confirm_actor(actor, self_change=False, touch=True)
+            return result
+
     def training_branches(self, auth: str | None, *, expected_actor: UUID) -> tuple[Branch, ...]:
         with self.uow.open() as w:
             a, _ = self._trainer_member_actor(w, auth, expected_actor)
@@ -2303,6 +2400,17 @@ class Service:
         caller = actor.authentication.caller
         month = command.day.replace(day=1)
         w.settlement.lock_unfinalized_month(caller.organization_id, facts.trainer_id, month)
+        # Registration and cancellation lock the consumed Pass before this Trainer/month.
+        # A cancellation can change the confirmed set while selection waits on either lock.
+        latest = w.recordings.prior_training(
+            caller.organization_id,
+            facts.trainer_id,
+            command.member_id,
+            command.performed_branch,
+            requested,
+        )
+        if latest != prior:
+            raise Rejected(409, "separate_confirmation_changed")
         recorded = w.iam.now()
         if recorded < answer.start_before:
             raise Rejected(409, "clock_conflict")

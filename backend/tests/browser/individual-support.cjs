@@ -375,6 +375,76 @@ checks.training_browser_close_after_reload_blocks_late_original=closedBeforeArri
  (await closedBeforeArrival.json()).status==='closed'&&later.status===410&&
  later.body.detail==='operation_closed'&&await closeReceipt.isHidden();
 
+stage='admin-training-cancel';
+await p.goto(cfg.origin+'/account');
+await p.locator('#training-cancellations-link').click();
+await p.locator('#branch option[value="'+b+'"]').waitFor({state:'attached'});
+await p.locator('#branch').selectOption(b);await p.locator('#day').fill(dayValue);
+await p.locator('#find button').click();
+const selectSession=p.locator('button[data-session="'+firstTraining.operation_id+'"]');
+await selectSession.waitFor();
+const visibleCode='수업 코드 '+firstTraining.operation_id;
+const rowMatches=(await selectSession.locator('..').innerText()).includes(visibleCode);
+await selectSession.click();
+checks.cancellation_admin_finds_actual_performed_class=rowMatches&&
+ (await p.locator('#description').innerText()).includes(visibleCode)&&await selectSession.isVisible()&&
+ (await p.locator('#sessions').innerText()).includes(rememberedCode)&&
+ !(await p.locator('main').innerText()).includes('010200000')&&
+ !(await p.locator('main').innerText()).includes('지급액')&&
+ await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+await p.locator('#back').click();
+await p.locator('#selected').waitFor({state:'hidden'});
+await selectSession.click();await p.locator('#reason').fill('가상 중복 수업 취소');
+const cancelPath='/api/v1/admin/training-cancellations/sessions/'+firstTraining.operation_id;
+let cancelled=false,cancelWrites=0;
+p.on('request',r=>{if(r.method()==='POST'&&r.url().endsWith(cancelPath))cancelWrites++;});
+await p.route('**'+cancelPath,async route=>{
+ const res=await route.fetch(),ack=await res.json();
+ cancelled=res.status()===200&&ack.session_id===firstTraining.operation_id&&
+ Object.keys(ack).sort().join(',')==='cancelled_at,operation_id,performed_branch,session_id';
+ await route.abort('failed');},{times:1});
+await p.locator('#submit').click();
+await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('취소 결과를 확인할 수 없습니다'));
+await p.reload();await p.locator('#check').click();
+await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('이전 요청으로 수업이 취소'));
+await p.locator('#branch').selectOption(b);await p.locator('#day').fill(dayValue);
+await p.locator('#find button').click();await p.getByText(/취소됨/).waitFor();
+checks.cancellation_lost_ack_reload_single_write=cancelled&&cancelWrites===1&&
+ await selectSession.count()===0&&await p.locator('#check').isHidden();
+
+stage='admin-uncertain-history';
+const lateId=(await past.json()).receipt.id,anotherId=(await separateResponse.json()).receipt.id;
+async function openClass(id){
+ await p.locator('#branch').selectOption(a);await p.locator('#day').fill(dayValue);
+ await p.locator('#find button').click();
+ await p.locator('button[data-session="'+id+'"]').click();
+}
+await openClass(lateId);await p.locator('#reason').fill('가상 지연 취소');
+const lateRoute='/admin/training-cancellations/sessions/'+lateId;
+let lateCancel;
+await p.route('**/api/v1'+lateRoute,async route=>{
+ lateCancel=route.request().postDataJSON();await route.abort('failed');},{times:1});
+await p.locator('#submit').click();
+await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('취소 결과를 확인할 수 없습니다'));
+await p.locator('#check').click();await p.locator('#resume').click();
+const archived=p.locator('#operations button[data-operation="'+lateCancel.operation_id+'"]');
+await archived.waitFor();
+await openClass(anotherId);await p.locator('#reason').fill('가상 별개 취소');
+await p.locator('#submit').click();
+await p.getByText('수업을 취소했습니다.',{exact:true}).waitFor();
+if(!await archived.isVisible()||(await api(lateRoute,lateCancel)).status!==200)throw Error();
+if((await api('/auth/logout',{})).status!==204)throw Error();
+await signin(p,'support.branch',cfg.branchPassword);await p.goto(cfg.origin+'/training-cancellations');
+await p.locator('#find button').waitFor();
+await p.waitForFunction(()=>!document.querySelector('#find button').disabled);
+const actorIsolated=await p.locator('#operations button').count()===0&&
+ (await api('/admin/training-cancellations/operations/'+lateCancel.operation_id)).status===404;
+if((await api('/auth/logout',{})).status!==204)throw Error();
+await signin();await p.goto(cfg.origin+'/training-cancellations');await archived.click();
+await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('이전 요청으로 수업이 취소'));
+checks.cancellation_uncertain_keeps_receipt_across_new_work_and_actor=actorIsolated&&
+ await archived.count()===0&&await p.locator('#check').isHidden();
+
 await trainerContext.close();
 for(const key of required)if(checks[key]!==true)throw Error();
 fs.writeFileSync(path.join(R,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));

@@ -25,5 +25,8 @@
   "training_browser_recovers_real_committed_ack_without_replay",
   "training_browser_p2_uses_existing_code_without_pii",
   "training_browser_separate_confirmation_cancels_then_commits",
-  "training_browser_close_after_reload_blocks_late_original"
+  "training_browser_close_after_reload_blocks_late_original",
+  "cancellation_admin_finds_actual_performed_class",
+  "cancellation_lost_ack_reload_single_write",
+  "cancellation_uncertain_keeps_receipt_across_new_work_and_actor"
 ]

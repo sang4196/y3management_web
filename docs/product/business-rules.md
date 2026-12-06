@@ -1,5 +1,7 @@
 # Trainer Payment Business Rules
 
+BR-OPS-001·BR-007의 수업 취소는 원래 이용권 현재 잔여 복원, 미확정 월 처리 및 유효 수업 기준을 따르며 취소 사유 입력은 필수다. [수업 취소 A1/B1/C1/D1](product-decisions.md#review-20261206-pt-cancellation)
+
 2026-11-05 계정 상태/ID 규칙은 [LC-1/LC-2](product-decisions.md#review-20261105-account-lifecycle)를 따른다.
 설정 전 차단의 복구는 설정 대기이며 옛 링크는 무효다. 실제 Login ID 변경은 세 상태 모두 허용하되
 계정·비밀번호/reset 상태·역할/Scope·Trainer 업무 사실을 유지하고 이전 인증 입력을 철회한다.

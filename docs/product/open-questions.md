@@ -1,5 +1,9 @@
 # Open Questions / 후속 TODO
 
+BR-007에서 원래 이용권 복원과 만료 유지, 미확정 월의 취소 기간, 동일 타임의 취소 수업 제외와 취소 사유 필수를 확정했다. [수업 취소 A1/B1/C1/D1](product-decisions.md#review-20261206-pt-cancellation)
+
+BR-013에서 타 지점 지원 수업 건당 보상에 별도 업무상 금액 상한을 두지 않기로 했다. [지원 수업 보상 E1](product-decisions.md#review-20261206-support-amount)
+
 2026-12-04 [대표 연락처 A1/B1](product-decisions.md#review-20261204-branch-contact)로
 지점 연락처의 선택 입력·추후 변경/비움과 국내 지역 유선·010 휴대전화·전국 대표번호 편집 범위를 확정했다.
 다른 화면 공개와 감사 보존, 과거 표시는 기존 관련 질문에서 다룬다.

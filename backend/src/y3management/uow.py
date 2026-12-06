@@ -39,6 +39,7 @@ from y3management.pt_operations.adjustments import Adjustments
 from y3management.pt_operations.application import Catalog
 from y3management.pt_operations.assignment_repository import AssignmentRepository
 from y3management.pt_operations.assignments import Assignments
+from y3management.pt_operations.cancellation_repository import Cancellations
 from y3management.pt_operations.infrastructure import Repository as CatalogRepository
 from y3management.pt_operations.pass_repository import PassRepository
 from y3management.pt_operations.pass_state_repository import StateRepository
@@ -47,6 +48,7 @@ from y3management.pt_operations.passes import Passes
 from y3management.pt_operations.public import (
     AdjustmentPort,
     AssignmentPort,
+    CancellationPort,
     CatalogPort,
     PassPort,
     PassStatePort,
@@ -82,6 +84,7 @@ class Work:
     adjustments: AdjustmentPort
     assignments: AssignmentPort
     supports: SupportPort
+    cancellations: CancellationPort
     recordings: RecordingPort
     settlement: SettlementPort
 
@@ -133,6 +136,7 @@ class UnitOfWork:
                     Adjustments(AdjustmentRepository(session)),
                     Assignments(AssignmentRepository(session)),
                     Supports(SupportRepository(session)),
+                    Cancellations(session),
                     Recordings(session),
                     Settlement(session),
                 )

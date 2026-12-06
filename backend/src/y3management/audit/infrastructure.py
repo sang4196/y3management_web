@@ -17,6 +17,7 @@ from y3management.audit.public import (
     BranchNameChanged,
     BranchOperatingEvent,
     BranchStateChanged,
+    CancelledTraining,
     CompensationEvent,
     CompensationHistoryItem,
     CompensationHistoryPage,
@@ -63,6 +64,15 @@ class Audit:
             {"o": org, "b": branch},
         )
         return tuple(BranchOperatingEvent(*row) for row in rows)
+
+    def append_cancellation(self, event: CancelledTraining) -> None:
+        self.s.execute(
+            text("""INSERT INTO audit_pt_cancellation_events
+                (organization_id,operation_id,session_id,actor_id,actor_role,performed_branch,reason,cancelled_at)
+                VALUES(:organization_id,:operation_id,:session_id,:actor_id,:actor_role,:performed_branch,
+                :reason,:cancelled_at)"""),
+            asdict(event),
+        )
 
     def append_training(self, event: RecordedTraining) -> None:
         self.s.execute(

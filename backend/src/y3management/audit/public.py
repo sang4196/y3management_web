@@ -140,7 +140,21 @@ class RecordedTraining:
     timing_evidence: str
 
 
+@dataclass(frozen=True, repr=False)
+class CancelledTraining:
+    organization_id: UUID
+    operation_id: UUID
+    session_id: UUID
+    actor_id: UUID
+    actor_role: str
+    performed_branch: UUID
+    reason: str
+    cancelled_at: datetime
+
+
 class AuditPort(Protocol):
+    def append_cancellation(self, event: CancelledTraining) -> None: ...
+
     def recording_branch_origin(self, org: UUID, branch: UUID) -> HistoryFact[bool] | None: ...
     def branch_operating_history(
         self, org: UUID, branch: UUID

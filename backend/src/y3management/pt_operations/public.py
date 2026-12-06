@@ -600,3 +600,47 @@ class RecordingPort(Protocol):
     def record(
         self, command: TrainingRecord, selected: RecordingPass, amount_won: int | None
     ) -> TrainingReceipt: ...
+
+
+@dataclass(frozen=True)
+class ManagedTraining:
+    id: UUID
+    member_id: UUID
+    trainer_id: UUID
+    slot_start: datetime
+    recorded_at: datetime
+    cancelled: bool
+
+
+@dataclass(frozen=True)
+class CancellationTarget:
+    session_id: UUID
+    trainer_id: UUID
+    month: date
+    pass_id: UUID
+    consumed_version: int
+    recorded_at: datetime
+    performed_branch: UUID
+    cancelled: bool
+
+
+@dataclass(frozen=True)
+class CancellationReceipt:
+    operation_id: UUID
+    session_id: UUID
+    performed_branch: UUID
+    cancelled_at: datetime
+
+
+class CancellationPort(Protocol):
+    def day(
+        self, org: UUID, branch: UUID, day: date, offset: int, limit: int
+    ) -> tuple[ManagedTraining, ...]: ...
+    def target(self, caller: Caller, session: UUID) -> CancellationTarget: ...
+    def receipt(
+        self, caller: Caller, operation: UUID, target: UUID | None = None, reason: str | None = None
+    ) -> CancellationReceipt | None: ...
+    def lock_pass(self, org: UUID, pass_id: UUID) -> None: ...
+    def cancel(
+        self, caller: Caller, target: CancellationTarget, operation: UUID, reason: str, at: datetime
+    ) -> CancellationReceipt: ...
