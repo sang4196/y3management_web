@@ -1,10 +1,11 @@
 """Immutable Catalog values. No database or HTTP objects cross this boundary."""
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from y3management.contracts import HistoryFact
 from y3management.iam.public import Caller
 
 
@@ -491,3 +492,111 @@ class SupportPort(Protocol):
     ) -> tuple[SupportResult, SupportEvent | None]: ...
     def confirm(self, caller: Caller, context: SupportContext, result: SupportResult) -> None: ...
     def seal(self, caller: Caller, result: SupportResult, clock: datetime) -> SupportResult: ...
+
+
+@dataclass(frozen=True)
+class TrainingCommand:
+    operation_id: UUID
+    member_id: UUID
+    performed_branch: UUID
+    day: date
+    start: str
+    timing_choice: str | None
+    separate_confirmation: str | None = None
+
+
+@dataclass(frozen=True)
+class TrainingReceipt:
+    id: UUID
+    slot_start: datetime
+    performed_branch: UUID
+
+
+@dataclass(frozen=True)
+class TrainingOrderOption:
+    key: str
+    after: tuple[tuple[str, str], ...]
+    before: tuple[tuple[str, str], ...]
+    allowed: bool
+
+
+@dataclass(frozen=True)
+class TrainingOrderRequired:
+    options: tuple[TrainingOrderOption, ...]
+
+
+@dataclass(frozen=True)
+class SeparateTrainingRequired:
+    existing_count: int
+    latest_recorded_at: datetime
+    confirmation: str
+
+
+@dataclass(frozen=True, repr=False)
+class PriorTraining:
+    count: int
+    latest_recorded_at: datetime
+    digest: bytes
+
+
+@dataclass(frozen=True, repr=False)
+class RecordingPass:
+    id: UUID
+    issued_at: datetime
+    payment_type: str
+    price_won: int
+    purchased_sessions: int
+    assignment: tuple[HistoryFact[UUID], ...]
+    state: tuple[HistoryFact[bool], ...]
+    balance: tuple[HistoryFact[int], ...]
+    current_state_version: int
+    current_balance_version: int
+
+
+@dataclass(frozen=True, repr=False)
+class TrainingRecord:
+    operation_id: UUID
+    organization_id: UUID
+    actor_id: UUID
+    trainer_id: UUID
+    member_id: UUID
+    member_version: int
+    trainer_home: UUID
+    member_home: UUID
+    performed_branch: UUID
+    month: date
+    slot_start: datetime
+    start_from: datetime
+    start_before: datetime
+    recorded_at: datetime
+    request_digest: bytes
+    timing_evidence: str
+    confirmed_prior_count: int
+    confirmed_prior_digest: bytes | None
+    compensation_version: int
+    rate_percent: int
+    fixed_amount_won: str
+
+
+class RecordingPort(Protocol):
+    def prior_training(
+        self, org: UUID, trainer: UUID, member: UUID, branch: UUID, slot: datetime
+    ) -> PriorTraining | None: ...
+
+    def operation_closed(self, org: UUID, actor: UUID, trainer: UUID, operation: UUID) -> bool: ...
+    def close_operation(self, org: UUID, actor: UUID, trainer: UUID, operation: UUID) -> bool: ...
+
+    def receipt(
+        self, org: UUID, actor: UUID, trainer: UUID, operation: UUID, digest: bytes | None
+    ) -> TrainingReceipt | None: ...
+
+    def passes_for_training(
+        self, org: UUID, member: UUID, start: datetime, end: datetime
+    ) -> tuple[RecordingPass, ...]: ...
+    def support_for_training(
+        self, org: UUID, member: UUID, trainer: UUID
+    ) -> tuple[HistoryFact[bool], ...]: ...
+
+    def record(
+        self, command: TrainingRecord, selected: RecordingPass, amount_won: int | None
+    ) -> TrainingReceipt: ...

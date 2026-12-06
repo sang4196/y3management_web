@@ -1,6 +1,7 @@
 """Strict same-origin HTTPS adapters. No database authentication in dependencies."""
 
 from dataclasses import asdict
+from datetime import date
 from typing import Annotated, Literal, cast
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -34,7 +35,10 @@ from y3management.pt_operations.public import (
     IssueCommand,
     PassStateCommand,
     ProductValues,
+    SeparateTrainingRequired,
     SupportCommand,
+    TrainingCommand,
+    TrainingOrderRequired,
 )
 from y3management.use_cases import Service
 from y3management.workforce.public import (
@@ -102,6 +106,16 @@ class TrainerMemberSearch(Input):
     exclude_zero: bool = Field(default=False, strict=True)
     offset: int = Field(default=0, strict=True, ge=0, le=9223372036854775807)
     limit: int = Field(default=25, strict=True, ge=1, le=100)
+
+
+class TrainingInput(Input):
+    operation_id: UUID
+    member_id: UUID
+    performed_branch: UUID
+    day: date
+    start: str = Field(strict=True, pattern=r"^(?:[01][0-9]|2[0-3]):(?:00|30)$")
+    timing_choice: str | None = Field(default=None, strict=True, pattern=r"^[a-f0-9]{64}$")
+    separate_confirmation: str | None = Field(default=None, strict=True, pattern=r"^[a-f0-9]{64}$")
 
 
 class MemberUpdateInput(Input):
@@ -485,6 +499,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
                 "/api/v1/admin/passes",
                 "/api/v1/admin/members",
                 "/api/v1/trainer/members",
+                "/api/v1/trainer/training",
                 "/api/v1/admin/member-operations",
                 "/api/v1/admin/member-home-operations",
                 "/api/v1/admin/products",
@@ -1904,6 +1919,55 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
                 read(request), operation, expected_actor=expected_actor
             )
         )
+
+    @router.get("/trainer/training/branches")
+    def training_branches(request: Request, expected_actor: ExpectedOperatorActor) -> object:
+        workforce_query(request, set())
+        return [
+            {"id": branch.id, "name": branch.name}
+            for branch in service(request).training_branches(
+                read(request), expected_actor=expected_actor
+            )
+        ]
+
+    @router.get("/trainer/training/receipts/{operation}")
+    def training_receipt(
+        request: Request, operation: UUID, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).training_receipt(
+                read(request), operation, expected_actor=expected_actor
+            )
+        )
+
+    @router.post("/trainer/training/receipts/{operation}/close")
+    def close_training_operation(
+        request: Request, operation: UUID, body: Input, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        result = service(request).close_training_operation(
+            *write(request), operation, expected_actor=expected_actor
+        )
+        return (
+            {"status": "closed"}
+            if result is None
+            else {"status": "recorded", "receipt": asdict(result)}
+        )
+
+    @router.post("/trainer/training")
+    def record_training(
+        request: Request, body: TrainingInput, expected_actor: ExpectedOperatorActor
+    ) -> object:
+        workforce_query(request, set())
+        result = service(request).record_training(
+            *write(request), TrainingCommand(**body.model_dump()), expected_actor=expected_actor
+        )
+        if isinstance(result, TrainingOrderRequired):
+            return {"status": "order_required", **asdict(result)}
+        if isinstance(result, SeparateTrainingRequired):
+            return {"status": "separate_confirmation_required", **asdict(result)}
+        return {"status": "recorded", "receipt": asdict(result)}
 
     @router.get("/trainer/members")
     def trainer_members(
@@ -4154,6 +4218,8 @@ button{padding:8px;margin:4px;white-space:normal;overflow-wrap:anywhere}
 #members button{display:block;width:100%;text-align:left;margin:4px 0}
 #trainer-member-list button{display:block;width:100%;text-align:left;margin:4px 0}
 #trainer-member-exclude-zero{display:inline;width:auto}
+#trainer-member-training-form label[hidden]{display:none}
+#trainer-member-training-confirm{display:inline;width:auto}
 p,li,#selection{overflow-wrap:anywhere}
 fieldset{min-width:0}
 
@@ -4411,8 +4477,37 @@ TRAINER_MEMBER_PAGE = """<!doctype html>
 <button id="trainer-member-refresh" type="button" disabled>목록 새로고침</button>
 <section id="trainer-member-detail" hidden>
 <h2 id="trainer-member-name"></h2>
-<dl><dt>전화번호</dt><dd id="trainer-member-phone"></dd></dl>
+<dl><dt>전화번호</dt><dd id="trainer-member-phone"></dd>
+<dt>PT 등록용 회원 코드</dt><dd><code id="trainer-member-code"></code></dd></dl>
+<button id="trainer-member-training-open" type="button">PT 진행 등록</button>
 </section>
+<button id="trainer-member-training-past" type="button" disabled>과거 누락 수업 등록</button>
+<form id="trainer-member-training-form" method="post" hidden>
+<label id="trainer-member-training-code-label" hidden>회원 등록 코드
+<input id="trainer-member-training-code" maxlength="36" autocomplete="off">
+</label>
+<label>실제 수업일 <input id="trainer-member-training-day" type="date" required></label>
+<label>시작 시간대 (한국 시간)
+<select id="trainer-member-training-start" required><option value="">선택</option></select>
+</label>
+<label>실제 진행 지점
+<select id="trainer-member-training-branch" required><option value="">선택</option></select>
+</label>
+<label id="trainer-member-training-order-label" hidden>확인된 실제 시작 순서
+<select id="trainer-member-training-order"><option value="">확인되지 않음</option></select>
+</label>
+<fieldset id="trainer-member-training-separate" hidden>
+<legend>이미 등록된 수업</legend>
+<p id="trainer-member-training-prior"></p>
+<label><input id="trainer-member-training-confirm" type="checkbox">
+실제로 별개 수업을 진행했습니다</label>
+<button id="trainer-member-training-cancel" type="button">추가 등록 취소</button>
+</fieldset>
+<button id="trainer-member-training-save">완료한 수업 등록</button>
+</form>
+<button id="trainer-member-training-check" type="button" hidden>이전 등록 결과 확인</button>
+<button id="trainer-member-training-close" type="button" hidden>미반영 요청 종료</button>
+<p id="trainer-member-training-message" role="status"></p>
 <p id="trainer-member-message" role="status"></p>
 </main>
 <script src="/trainer-members.js"></script>
@@ -4424,15 +4519,68 @@ TRAINER_MEMBER_SCRIPT = r"""'use strict';
 const el=id=>document.getElementById('trainer-member-'+id),path='/trainer/members',size=25;
 const search=el('query'),filter=el('exclude-zero'),rows=el('list'),message=el('message');
 let owner=null,invalid=false,generation=0,offset=0,total=0,query='';
+let trainingMember=null,trainingPast=false,trainingBusy=false,trainingAttempt=null;
+let closableOperation=null,separateKey=null;
+const trainingPath='/trainer/training',pendingKey='y3-trainer-training-operation';
+const form=el('training-form'),day=el('training-day'),start=el('training-start');
+const branch=el('training-branch'),order=el('training-order'),orderLabel=el('training-order-label');
+const trainingMessage=el('training-message'),recover=el('training-check');
+const closeRequest=el('training-close'),separate=el('training-separate');
+const confirmSeparate=el('training-confirm');
+const code=el('training-code'),codeLabel=el('training-code-label');
+const eventNames={
+ member:'회원 상태·소속 변경',trainer_home:'트레이너 소속 변경',trainer_state:'트레이너 상태 변경',
+ branch:'지점 운영 변경·확인',support:'개별 지원 변경',pass_issued:'이용권 발급',
+ assignment:'이용권 담당 변경',pass_state:'이용권 만료 변경',pass_balance:'이용권 잔여 변경',
+};
+for(let i=0;i<48;i++){
+ const from=String(Math.floor(i/2)).padStart(2,'0')+(i%2?':30':':00');
+ const through=from.slice(0,3)+(i%2?'59':'29');
+ start.add(new Option(from+'–'+through,from));
+}
+function pending(){
+ if(!owner)return null;
+ try{return JSON.parse(sessionStorage.getItem(pendingKey+'-'+owner.id));}catch{return null;}
+}
+function remember(operation,fingerprint){
+ const key=pendingKey+'-'+owner.id;
+ if(operation)sessionStorage.setItem(key,JSON.stringify({operation,fingerprint}));
+ else {sessionStorage.removeItem(key);closableOperation=null;}
+}
+async function fingerprint(payload){
+ const bytes=new TextEncoder().encode(JSON.stringify(payload));
+ const hash=await crypto.subtle.digest('SHA-256',bytes);
+ return [...new Uint8Array(hash)].map(byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+function clearOrder(){
+ separateKey=null;separate.hidden=true;confirmSeparate.required=false;confirmSeparate.checked=false;
+ el('training-prior').textContent='';
+ trainingAttempt=null;orderLabel.hidden=true;order.required=false;order.value='';
+ order.replaceChildren(new Option('확인되지 않음',''));
+}
+function trainingControls(){
+ el('training-open').disabled=invalid||trainingBusy||!trainingMember;
+ el('training-past').disabled=invalid||trainingBusy||!owner;
+ const unresolved=pending();
+ recover.hidden=invalid||!unresolved;recover.disabled=trainingBusy;
+ closeRequest.hidden=invalid||!closableOperation||unresolved?.operation!==closableOperation;
+ closeRequest.disabled=trainingBusy;
+ el('training-save').disabled=invalid||trainingBusy||(!trainingMember&&!trainingPast);
+ day.disabled=start.disabled=branch.disabled=order.disabled=code.disabled=confirmSeparate.disabled=trainingBusy;
+ el('training-cancel').disabled=trainingBusy||!!unresolved;
+}
 function current(seq){return !invalid&&seq===generation;}
 function controls(){
  const disabled=invalid||!owner;
  for(const id of ['query','submit','exclude-zero','refresh'])el(id).disabled=disabled;
  el('prev').disabled=disabled||offset===0;
  el('next').disabled=disabled||offset+size>=total;
+ trainingControls();
 }
 function clearDetail(){
  el('detail').hidden=true;el('name').textContent='';el('phone').textContent='';
+ el('code').textContent='';trainingMember=null;trainingPast=false;
+ form.hidden=true;form.reset();clearOrder();trainingControls();
 }
 function clearResults(){
  rows.replaceChildren();clearDetail();total=0;el('page').textContent='';controls();
@@ -4441,6 +4589,7 @@ function invalidate(){
  invalid=true;generation++;offset=0;query='';search.value='';filter.checked=false;
  clearResults();
  message.textContent='현재 계정으로 조회할 수 없습니다. 내 계정 화면을 다시 열어 주세요.';
+ trainingMessage.textContent='';
 }
 async function json(endpoint,options){
  const response=await fetch('/api/v1'+endpoint,options);
@@ -4506,9 +4655,164 @@ async function show(id){
   const member=await json(path+'/'+encodeURIComponent(id),{headers:{'X-Y3-Expected-Actor':who.id}});
   if(!await actor(seq)||!current(seq))return;
   el('name').textContent=member.name;el('phone').textContent=member.phone;
-  el('detail').hidden=false;
+  el('code').textContent=member.id;
+  el('detail').hidden=false;trainingMember=member.id;trainingControls();
  }catch(error){failed(error,seq,'현재 회원 정보를 확인할 수 없습니다. 목록을 다시 조회해 주세요.');}
 }
+async function openTraining(past=false){
+ if(invalid||trainingBusy||(!past&&!trainingMember))return;
+ const seq=generation,member=trainingMember;
+ trainingPast=past;clearOrder();form.reset();codeLabel.hidden=!past;code.required=past;
+ trainingBusy=true;trainingControls();trainingMessage.textContent='';
+ try{
+  const who=await actor(seq);if(!who)return;
+  const options=await json(trainingPath+'/branches',{headers:{'X-Y3-Expected-Actor':who.id}});
+  if(!await actor(seq)||!current(seq)||trainingMember!==member)return;
+  branch.replaceChildren(new Option('선택',''));
+  for(const item of options)branch.add(new Option(item.name,item.id));
+  form.hidden=false;
+ }catch(error){
+  if(current(seq)&&[401,403,409].includes(error.status))invalidate();
+  if(current(seq))trainingMessage.textContent='진행 지점 목록을 다시 불러와 주세요.';
+ }finally{trainingBusy=false;trainingControls();}
+}
+function describe(items,position){
+ return items.map(([kind,at])=>at+' '+eventNames[kind]+' '+position).join(', ');
+}
+function showOrder(options){
+ orderLabel.hidden=false;order.required=true;order.replaceChildren(new Option('확인되지 않음',''));
+ for(const option of options){
+  const label=[describe(option.after,'후'),describe(option.before,'전')]
+   .filter(Boolean).join(' · ');
+  const item=new Option(label,option.key);
+  item.disabled=!option.allowed;order.add(item);
+ }
+ trainingMessage.textContent='실제 시작이 어느 변경 전후였는지 확인해 주세요.';
+}
+function showSeparate(result){
+ const timeFormat={timeZone:'Asia/Seoul',dateStyle:'medium',timeStyle:'short'};
+ const when=new Intl.DateTimeFormat('ko-KR',timeFormat).format(new Date(result.latest_recorded_at));
+ el('training-prior').textContent='같은 회원·지점·시간대로 등록한 수업 '+result.existing_count+
+  '건 · 최근 저장 '+when+' (한국 시간)';
+ separateKey=result.confirmation;confirmSeparate.checked=false;confirmSeparate.required=true;separate.hidden=false;
+ trainingMessage.textContent='별개 수업을 진행한 경우에만 확인하고 등록해 주세요.';
+}
+const trainingErrors={
+ training_in_future:'아직 시작하지 않은 시간대에는 등록할 수 없습니다.',
+ history_unconfirmed:'과거 사실을 확인한 후 등록해 주세요.',
+ no_eligible_pass:'이 수업에 사용할 수 있는 이용권이 없습니다.',
+ training_not_permitted:'이 시점에 등록할 수 있는 수업이 아닙니다.',
+ settlement_finalized:'해당 월 정산이 확정되어 있습니다.',
+ operation_conflict:'이전 요청과 내용이 다릅니다. 등록 결과를 확인해 주세요.',
+ timing_choice_changed:'선택한 시점 근거가 바뀌었습니다. 실제 순서를 다시 확인해 주세요.',
+ separate_confirmation_changed:'기존 수업 기록이 달라졌습니다. 다시 확인해 주세요.',
+};
+async function submitTraining(){
+ if(invalid||trainingBusy||(!trainingMember&&!trainingPast)||!form.reportValidity())return;
+ const seq=generation,selected=trainingMember,previous=pending();
+ const member=trainingPast?code.value.trim().toLowerCase():selected;
+ if(!/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(member)){
+  trainingMessage.textContent='회원 등록 코드를 확인해 주세요.';return;
+ }
+ const values={member_id:member,day:day.value,start:start.value,
+  performed_branch:branch.value,timing_choice:orderLabel.hidden?null:order.value,
+  separate_confirmation:confirmSeparate.checked?separateKey:null};
+ trainingBusy=true;trainingControls();trainingMessage.textContent='';
+ try{
+  const who=await actor(seq);if(!who)return;
+  const digest=await fingerprint(values);
+  if(!current(seq))return;
+  if(previous&&previous.fingerprint!==digest){
+   trainingMessage.textContent='이전 등록과 입력이 다릅니다. 먼저 이전 결과를 확인해 주세요.';
+   return;
+  }
+  const operation=previous?.operation||trainingAttempt||crypto.randomUUID();
+  trainingAttempt=operation;
+  const payload={operation_id:operation,...values};
+  remember(operation,digest);
+  const result=await json(trainingPath,{
+   method:'POST',headers:{'X-Y3-Expected-Actor':who.id,'X-CSRF-Token':who.nonce,
+                          'Content-Type':'application/json'},body:JSON.stringify(payload)
+  });
+  if(!await actor(seq)||!current(seq)||trainingMember!==selected)return;
+  remember(null);
+  if(result.status==='order_required'){showOrder(result.options);return;}
+  if(result.status==='separate_confirmation_required'){showSeparate(result);return;}
+  form.hidden=true;form.reset();clearOrder();
+  trainingMessage.textContent='PT 진행 내역을 등록했습니다.';
+ }catch(error){
+  if(!current(seq))return;
+  if([401,403].includes(error.status)||error.detail==='actor_changed'){invalidate();return;}
+  if(error.status&&error.status<500){
+   if(error.detail==='operation_closed'){
+    remember(null);clearOrder();trainingMessage.textContent='이미 종료된 요청입니다.';return;
+   }
+   if(!previous&&error.detail!=='operation_conflict')remember(null);
+   if(previous&&Object.hasOwn(trainingErrors,error.detail)&&error.detail!=='operation_conflict')
+    closableOperation=previous.operation;
+   if(['timing_choice_changed','separate_confirmation_changed'].includes(error.detail))clearOrder();
+   trainingMessage.textContent=trainingErrors[error.detail]||
+    '등록 정보나 현재 권한을 확인해 주세요.';
+  }else trainingMessage.textContent=
+   '등록 결과를 확인할 수 없습니다. 이전 등록 결과를 먼저 확인해 주세요.';
+ }finally{trainingBusy=false;trainingControls();}
+}
+async function recoverTraining(){
+ if(invalid||trainingBusy||!pending())return;
+ const seq=generation,operation=pending().operation;
+ trainingBusy=true;trainingControls();trainingMessage.textContent='';
+ try{
+  const who=await actor(seq);if(!who)return;
+  await json(trainingPath+'/receipts/'+encodeURIComponent(operation),
+             {headers:{'X-Y3-Expected-Actor':who.id}});
+  if(!await actor(seq)||!current(seq))return;
+  remember(null);form.hidden=true;form.reset();clearOrder();
+  trainingMessage.textContent='이전 PT 진행 내역이 등록되었습니다.';
+ }catch(error){
+  if(!current(seq))return;
+  if([401,403].includes(error.status)||error.detail==='actor_changed'){invalidate();return;}
+  if(error.detail==='operation_closed'){
+   remember(null);clearOrder();trainingMessage.textContent='이전 요청이 종료되었습니다.';return;
+  }
+  if(error.status===404)closableOperation=operation;
+  trainingMessage.textContent=error.status===404?
+   '등록 기록이 없습니다. 같은 내용으로 다시 보내거나 미반영 요청을 종료할 수 있습니다.':
+   '등록 결과를 다시 확인해 주세요.';
+ }finally{trainingBusy=false;trainingControls();}
+}
+async function closeTraining(){
+ const operation=pending()?.operation,seq=generation;
+ if(invalid||trainingBusy||!operation||operation!==closableOperation)return;
+ trainingBusy=true;trainingControls();trainingMessage.textContent='';
+ try{
+  const who=await actor(seq);if(!who)return;
+  const result=await json(trainingPath+'/receipts/'+encodeURIComponent(operation)+'/close',{
+   method:'POST',headers:{'X-Y3-Expected-Actor':who.id,'X-CSRF-Token':who.nonce,
+                          'Content-Type':'application/json'},body:'{}'
+  });
+  if(!await actor(seq)||!current(seq))return;
+  remember(null);clearOrder();
+  if(result.status==='recorded'){
+   form.hidden=true;form.reset();trainingMessage.textContent='이전 PT 진행 내역이 등록되었습니다.';
+  }else trainingMessage.textContent='미반영 요청을 종료했습니다.';
+ }catch(error){
+  if(!current(seq))return;
+  if([401,403].includes(error.status)||error.detail==='actor_changed'){invalidate();return;}
+  trainingMessage.textContent='이전 요청 결과를 다시 확인해 주세요.';
+ }finally{trainingBusy=false;trainingControls();}
+}
+el('training-cancel').onclick=()=>{
+ if(trainingBusy||pending())return;
+ form.hidden=true;form.reset();clearOrder();trainingControls();
+ trainingMessage.textContent='추가 등록을 취소했습니다.';
+};
+closeRequest.onclick=()=>void closeTraining();
+el('training-open').onclick=()=>void openTraining();
+el('training-past').onclick=()=>void openTraining(true);
+form.onsubmit=event=>{event.preventDefault();void submitTraining();};
+for(const input of [day,start,branch,code])input.onchange=clearOrder;
+recover.onclick=()=>void recoverTraining();
+
 function searchFromStart(){offset=0;query=search.value.trim();void list();}
 search.oninput=()=>{generation++;offset=0;clearResults();message.textContent='';};
 el('form').onsubmit=event=>{event.preventDefault();searchFromStart();};
@@ -4518,7 +4822,7 @@ el('prev').onclick=()=>{offset-=size;void list();};
 el('next').onclick=()=>{offset+=size;void list();};
 addEventListener('pagehide',()=>{
  generation++;offset=0;query='';search.value='';filter.checked=false;message.textContent='';
- clearResults();
+ trainingMessage.textContent='';clearResults();
 });
 addEventListener('pageshow',event=>{if(event.persisted)void list();});
 void list();
@@ -4566,6 +4870,8 @@ placeholder="010-2000-0000">
 <button id="save" type="submit">등록</button>
 </fieldset>
 </form>
+<p id="member-recording-code-line" hidden>
+PT 등록용 회원 코드 <code id="member-recording-code"></code></p>
 <button id="deactivate">비활성화</button>
 <button id="reactivate">재활성화</button>
 <section id="home-panel" hidden>
@@ -4632,6 +4938,8 @@ function clearSelection(){clearSupports();clearAssignments();homeReady=false;
 ready=false;
 $('form').reset();
 $('selection').textContent='';
+$('member-recording-code').textContent='';
+$('member-recording-code-line').hidden=true;
 $('home').disabled=false;
 }
 function invalidate(){invalid=true;
@@ -4752,6 +5060,8 @@ $('phone').value=member.values.phone;
  $('selection').textContent=`${member.values.name} · ${member.active?'활성 회원':'비활성 회원'}`+
  ` · Home ${member.home_branch_name} (${member.home_active?'활성':'비활성'}) · v${member.version}`;
 
+ $('member-recording-code').textContent=member.id;
+ $('member-recording-code-line').hidden=false;
  controls();
 return true;
 }

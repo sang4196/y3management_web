@@ -197,7 +197,7 @@ uv run --locked --env-file .env.example uvicorn y3management.main:create_app --f
 
 현재 WSL 환경에서는 빠른 검사와 실제 PostgreSQL 기반 검사 3개가 통과했다. 실제 연결·commit/rollback·세션 정리·health 및 Alembic 온라인 `current`를 확인했으며, [WSL 이전 검증 기록](../docs/architecture/wsl-migration.md)을 따른다. 필수 DB 검사의 설정 누락·skip/xfail·미수집은 성공으로 처리하지 않는다. [FOUNDATION-002의 Docker BLOCKED 기록](../docs/architecture/foundation-002.md)과 FOUNDATION-001 결과는 당시 Windows 환경의 이력으로 유지한다. 업무 schema migration·지급 계산 및 업무 동시성·운영 배포 준비 검증은 완료하지 않았다.
 
-현재는 개발 기반이며 운영 배포 준비 완료 상태가 아니다. [범위·실행 결과와 배포 후속](../docs/architecture/foundation-001.md), [ADR-0003](../docs/decisions/0003-foundation-tooling.md)을 함께 읽는다. 업무 테이블·로그인·PT 진행 등록은 없다.
+이 결과는 WSL로 이전한 Foundation 시점의 기록이다. 당시 검증 범위는 [Foundation-001](../docs/architecture/foundation-001.md)과 [ADR-0003](../docs/decisions/0003-foundation-tooling.md)에 있다. 현재 Trainer의 로그인 후 PT 진행 등록 경로와 검증 범위는 [첫 PT 진행 기록](../docs/architecture/data-and-transactions.md#pt-first-registration)에 있다.
 
 ## Windows PowerShell 설치
 

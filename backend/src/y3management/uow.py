@@ -50,10 +50,14 @@ from y3management.pt_operations.public import (
     CatalogPort,
     PassPort,
     PassStatePort,
+    RecordingPort,
     SupportPort,
 )
+from y3management.pt_operations.recording_repository import Recordings
 from y3management.pt_operations.support_repository import SupportRepository
 from y3management.pt_operations.supports import Supports
+from y3management.settlement.infrastructure import Settlement
+from y3management.settlement.public import SettlementPort
 from y3management.workforce.application import Workforce
 from y3management.workforce.infrastructure import Repository as WorkforceRepository
 from y3management.workforce.public import WorkforcePort
@@ -78,6 +82,8 @@ class Work:
     adjustments: AdjustmentPort
     assignments: AssignmentPort
     supports: SupportPort
+    recordings: RecordingPort
+    settlement: SettlementPort
 
 
 class UnitOfWork:
@@ -127,6 +133,8 @@ class UnitOfWork:
                     Adjustments(AdjustmentRepository(session)),
                     Assignments(AssignmentRepository(session)),
                     Supports(SupportRepository(session)),
+                    Recordings(session),
+                    Settlement(session),
                 )
                 try:
                     yield work

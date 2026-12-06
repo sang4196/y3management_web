@@ -24,6 +24,7 @@ from y3management.workforce.public import (
     TrainerHomeResult,
     TrainerIdentityFact,
     TrainerPage,
+    TrainerParticipation,
     TrainerStateChange,
     TrainerStateRequest,
     TrainerStateResult,
@@ -40,6 +41,9 @@ class Workforce(BaseSchedules):
     def __init__(self, repository: Repository) -> None:
         self.repo = repository
         super().__init__(repository.base)
+
+    def recording_trainer(self, fact: TrainerIdentityFact) -> TrainerParticipation:
+        return self.repo.recording_trainer(fact)
 
     def normalize(self, command: RegisterTrainer) -> RegisterTrainer:
         return normalize(command)

@@ -7,13 +7,14 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from y3management.contracts import Rejected
+from y3management.contracts import HistoryFact, Rejected
 from y3management.iam.public import Caller
 from y3management.membership.public import (
     Member,
     MemberCommand,
     MemberMutation,
     MemberPage,
+    MemberParticipation,
     MemberResult,
     MemberValues,
     TrainerMember,
@@ -215,6 +216,28 @@ class Repository:
             text("""UPDATE membership_member_operations SET validated_at=:t
           WHERE organization_id=:o AND operation_id=:i AND validated_at IS NULL"""),
             {"o": org, "i": operation, "t": clock},
+        )
+
+    def recording_member(
+        self, org: UUID, member: UUID
+    ) -> tuple[HistoryFact[MemberParticipation], ...]:
+        rows = self.s.execute(
+            text("""SELECT v.recorded_at,v.source_operation_id,v.version,v.home_branch_id,v.active
+              FROM membership_members m JOIN membership_member_versions v
+               ON (v.organization_id,v.member_id)=(m.organization_id,m.id)
+                AND v.version<=m.current_version
+              WHERE m.organization_id=:o AND m.id=:i ORDER BY v.version"""),
+            {"o": org, "i": member},
+        ).all()
+        if not rows:
+            raise Rejected(404, "not_found")
+        return tuple(
+            HistoryFact(
+                row.recorded_at,
+                str(row.source_operation_id),
+                MemberParticipation(row.version, row.home_branch_id, row.active),
+            )
+            for row in rows
         )
 
     def trainer_members(

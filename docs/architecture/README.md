@@ -1,3 +1,9 @@
+# PT 진행 등록과 동일 시간대의 별개 수업 확인
+
+트레이너는 `/account`의 담당·지원 회원에서 실제 수업을 30분 단위로 등록한다. 과거 담당·지원 기간의 누락 수업은 회원 코드로 등록할 수 있다.
+[구현 및 독립 검증](data-and-transactions.md#pt-first-registration)은 발급 선후 확인, 차감과 지급, 미반영 요청 종료, 0032 데이터 보존 범위를 설명한다.
+같은 회원·트레이너·수행 지점·30분 구간의 새 요청은 기존 등록 건수와 최근 저장 시각을 확인하고 실제 별개 수업일 때 추가 등록한다. [12월 6일 결정](../product/product-decisions.md#review-20261206-pt-separate-confirmation)
+
 # MEMBERSHIP-001 로컬 인수 완료 — 회원 기본관리
 
 [MEM-1/2](../product/product-decisions.md#review-20261127-membership-basics)의 국내 휴대전화/비활성 상태 유지 수정을 반영했다.

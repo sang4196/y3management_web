@@ -19,6 +19,15 @@ def prepare_revision_guard(connection: Connection, target: str) -> None:
     context = MigrationContext.configure(connection)
     if context.get_current_revision() == target:
         return
+    if context.get_current_revision() == "0033_pt_session_registration":
+        scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+        script = scripts.get_revision("0033_pt_session_registration")
+        assert script is not None
+        with Operations.context(context):
+            script.module.downgrade()
+        context.stamp(scripts, "0032_branch_operating_state")
+    if context.get_current_revision() == target:
+        return
     if context.get_current_revision() == "0032_branch_operating_state":
         scripts = ScriptDirectory.from_config(Config("alembic.ini"))
         script = scripts.get_revision("0032_branch_operating_state")

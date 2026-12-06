@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 from uuid import UUID
 
+from y3management.contracts import HistoryFact
 from y3management.iam.public import Caller
 
 BRANCH_NAME_MAX_LENGTH = 128
@@ -84,6 +85,10 @@ class OrganizationPort(Protocol):
     def branch_name(self, caller: Caller, ident: UUID) -> BranchNameState: ...
 
     def branch_profile(self, caller: Caller, ident: UUID) -> BranchProfile: ...
+    def recording_branches(self, org: UUID) -> tuple[Branch, ...]: ...
+    def recording_branch(
+        self, org: UUID, branch: UUID
+    ) -> tuple[ScopedBranchFact, HistoryFact[bool] | None]: ...
 
     def set_branch_state(
         self, caller: Caller, ident: UUID, expected_version: int, active: bool

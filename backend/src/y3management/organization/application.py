@@ -3,7 +3,7 @@
 import re
 from uuid import UUID
 
-from y3management.contracts import Rejected
+from y3management.contracts import HistoryFact, Rejected
 from y3management.iam.public import Caller
 from y3management.organization.infrastructure import Organization as Repository
 from y3management.organization.public import (
@@ -115,6 +115,14 @@ class Organization:
         if before.version == MAX_BRANCH_VERSION:
             raise Rejected(409, "conflict")
         return before, self._repo.rename_branch(caller.organization_id, before, name)
+
+    def recording_branches(self, org: UUID) -> tuple[Branch, ...]:
+        return self._repo.recording_branches(org)
+
+    def recording_branch(
+        self, org: UUID, branch: UUID
+    ) -> tuple[ScopedBranchFact, HistoryFact[bool] | None]:
+        return self._repo.lock_scoped_branch(org, branch), self._repo.operating_origin(org, branch)
 
     def branch_profile(self, caller: Caller, ident: UUID) -> BranchProfile:
         self._require_scoped_branch(caller, ident)

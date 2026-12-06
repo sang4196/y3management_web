@@ -15,6 +15,7 @@ from y3management.audit.public import (
     BaseScheduleEvent,
     BranchContactChanged,
     BranchNameChanged,
+    BranchOperatingEvent,
     BranchStateChanged,
     CompensationEvent,
     CompensationHistoryItem,
@@ -30,6 +31,7 @@ from y3management.audit.public import (
     PassStateChanged,
     PasswordEmergencyEvent,
     ProductEvent,
+    RecordedTraining,
     SupportChanged,
     TrainerHomeEvent,
     TrainerIdentityEvent,
@@ -37,13 +39,41 @@ from y3management.audit.public import (
     TrainerRoleEvent,
     TrainerStateEvent,
 )
-from y3management.contracts import Rejected
+from y3management.contracts import HistoryFact, Rejected
 
 
 class Audit:
     def __init__(self, session: Session) -> None:
         self.s = session
         self.request_id = uuid4()
+
+    def recording_branch_origin(self, org: UUID, branch: UUID) -> HistoryFact[bool] | None:
+        row = self.s.execute(
+            text("""SELECT happened_at,id FROM audit_events WHERE organization_id=:o
+              AND target_id=:b AND action='branch_create' AND success
+              AND after_state='OPERATING_AT_CREATION'"""),
+            {"o": org, "b": branch},
+        ).one_or_none()
+        return None if row is None else HistoryFact(row.happened_at, str(row.id), True)
+
+    def branch_operating_history(self, org: UUID, branch: UUID) -> tuple[BranchOperatingEvent, ...]:
+        rows = self.s.execute(
+            text("""SELECT recorded_at,id,before_active,after_active FROM audit_branch_state_events
+              WHERE organization_id=:o AND branch_id=:b ORDER BY after_version"""),
+            {"o": org, "b": branch},
+        )
+        return tuple(BranchOperatingEvent(*row) for row in rows)
+
+    def append_training(self, event: RecordedTraining) -> None:
+        self.s.execute(
+            text("""INSERT INTO audit_pt_session_events
+              (organization_id,session_id,actor_id,trainer_id,performed_branch,
+               recorded_at,timing_evidence,timing_digest)
+              VALUES(:organization_id,:session_id,:actor_id,:trainer_id,:performed_branch,
+                :recorded_at,CAST(:timing_evidence AS jsonb),
+                sha256(convert_to(CAST(:timing_evidence AS jsonb)::text,'UTF8')))"""),
+            asdict(event),
+        )
 
     def append_branch_state(self, event: BranchStateChanged) -> None:
         self.s.execute(

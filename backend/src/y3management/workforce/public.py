@@ -7,6 +7,7 @@ from datetime import date, datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from y3management.contracts import HistoryFact
 from y3management.iam.public import Caller
 from y3management.organization.public import ScopedBranchFact
 
@@ -63,6 +64,7 @@ class RegistrationResult:
 
 
 class WorkforcePort(Protocol):
+    def recording_trainer(self, fact: TrainerIdentityFact) -> TrainerParticipation: ...
     def assignment_trainer(
         self, caller: Caller, ident: UUID, *, require_active: bool
     ) -> ManagedTrainer: ...
@@ -223,6 +225,13 @@ class CompensationState:
     compensation_version: int
     initial_base_salary_won: str
     initial_base_salary_start_month: str
+
+
+@dataclass(frozen=True, repr=False)
+class TrainerParticipation:
+    homes: tuple[HistoryFact[UUID], ...]
+    states: tuple[HistoryFact[bool], ...]
+    compensation: CompensationState
 
 
 @dataclass(frozen=True, repr=False)

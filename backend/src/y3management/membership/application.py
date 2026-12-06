@@ -8,7 +8,7 @@ from dataclasses import asdict, replace
 from datetime import datetime
 from uuid import UUID
 
-from y3management.contracts import Rejected
+from y3management.contracts import HistoryFact, Rejected
 from y3management.iam.public import Caller
 from y3management.membership.infrastructure import Repository
 from y3management.membership.public import (
@@ -21,6 +21,7 @@ from y3management.membership.public import (
     MemberMoveProof,
     MemberMutation,
     MemberPage,
+    MemberParticipation,
     MemberResult,
     MemberValues,
     TrainerMember,
@@ -351,6 +352,11 @@ class Membership:
             raise Rejected(422, "invalid_request")
         ids, total = self.repo.issue_search(caller.organization_id, query.strip(), offset, limit)
         return IssueMemberPage(tuple(self.issue_member(caller, branch, i) for i in ids), total)
+
+    def recording_member(
+        self, org: UUID, member: UUID
+    ) -> tuple[HistoryFact[MemberParticipation], ...]:
+        return self.repo.recording_member(org, member)
 
     def trainer_members(
         self, org: UUID, ids: tuple[UUID, ...], query: str | None, offset: int, limit: int

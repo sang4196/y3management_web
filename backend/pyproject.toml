@@ -62,7 +62,7 @@ include_external_packages = true
 name = "Foundation dependency direction"
 type = "layers"
 containers = ["y3management"]
-layers = ["main", "application", "cli", "operating", "http", "use_cases", "uow", "membership", "pt_operations", "workforce", "organization", "iam", "audit", "runtime", "ownership", "database", "config", "contracts"]
+layers = ["main", "application", "cli", "operating", "http", "use_cases", "uow", "pt_recording", "settlement", "membership", "pt_operations", "workforce", "organization", "iam", "audit", "runtime", "ownership", "database", "config", "contracts"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
@@ -74,14 +74,14 @@ forbidden_modules = ["fastapi", "starlette"]
 [[tool.importlinter.contracts]]
 name = "Use cases depend only on module public contracts"
 type = "forbidden"
-source_modules = ["y3management.use_cases", "y3management.http"]
-forbidden_modules = ["y3management.iam.password_reset", "y3management.iam.policy", "y3management.iam.infrastructure", "y3management.iam.roles", "y3management.iam.security", "y3management.iam.passwords", "y3management.organization.infrastructure", "y3management.audit.infrastructure", "y3management.workforce.application", "y3management.workforce.infrastructure", "y3management.workforce.validation", "y3management.workforce.base", "y3management.workforce.base_infrastructure", "y3management.pt_operations.application", "y3management.pt_operations.infrastructure", "y3management.membership.application", "y3management.membership.infrastructure"]
+source_modules = ["y3management.use_cases", "y3management.http", "y3management.pt_recording"]
+forbidden_modules = ["y3management.iam.password_reset", "y3management.iam.policy", "y3management.iam.infrastructure", "y3management.iam.roles", "y3management.iam.security", "y3management.iam.passwords", "y3management.organization.infrastructure", "y3management.audit.infrastructure", "y3management.workforce.application", "y3management.workforce.infrastructure", "y3management.workforce.validation", "y3management.workforce.base", "y3management.workforce.base_infrastructure", "y3management.pt_operations.application", "y3management.pt_operations.infrastructure", "y3management.pt_operations.recording_repository", "y3management.settlement.infrastructure", "y3management.membership.application", "y3management.membership.infrastructure"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "Public contracts are independent of infrastructure and HTTP"
 type = "forbidden"
-source_modules = ["y3management.iam.public", "y3management.organization.public", "y3management.audit.public", "y3management.workforce.public", "y3management.pt_operations.public", "y3management.membership.public"]
+source_modules = ["y3management.iam.public", "y3management.organization.public", "y3management.audit.public", "y3management.workforce.public", "y3management.pt_operations.public", "y3management.membership.public", "y3management.settlement.public"]
 forbidden_modules = ["sqlalchemy", "fastapi", "starlette", "psycopg"]
 
 [[tool.importlinter.contracts]]

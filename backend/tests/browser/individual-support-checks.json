@@ -20,5 +20,10 @@
   "trainer_search_pii_stays_in_post_body",
   "trainer_late_detail_keeps_selected_phone",
   "trainer_inactive_relation_hides_personal_data",
-  "trainer_remaining_filter_is_optional"
+  "trainer_remaining_filter_is_optional",
+  "training_browser_requires_order_in_actual_slot",
+  "training_browser_recovers_real_committed_ack_without_replay",
+  "training_browser_p2_uses_existing_code_without_pii",
+  "training_browser_separate_confirmation_cancels_then_commits",
+  "training_browser_close_after_reload_blocks_late_original"
 ]

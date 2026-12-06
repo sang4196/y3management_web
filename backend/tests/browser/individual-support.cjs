@@ -227,6 +227,154 @@ checks.trainer_inactive_relation_hides_personal_data=denied.status===404&&
 await trPage.locator('#trainer-member-exclude-zero').check();
 await trPage.getByText('조회할 회원이 없습니다.',{exact:true}).waitFor();
 checks.trainer_remaining_filter_is_optional=await viewList.count()===0&&await summary.isHidden();
+stage='training-issued-pass';
+const otherTrainer=await api('/admin/trainers',{operation_id:await uuid(),name:'가상 별도 담당',
+ phone:'가상',home_branch_id:b,rate_percent:0,fixed_amount_won:'0',
+ base_salary_won:'0',base_salary_start_month:'2020-01'});
+const product=await api('/admin/products',{operation_id:await uuid(),name:'가상 등록용 이용권',
+ price_won:'120001',session_count:'5',payment_type:'RATE',is_service:false});
+if(otherTrainer.status!==201||product.status!==200)throw Error();
+const issuedPass=await api('/admin/passes',{operation_id:await uuid(),issued_branch_id:b,
+ expected_branch_version:1,member_id:thirdId,expected_member_version:1,
+ trainer_id:otherTrainer.body.trainer.id,expected_trainer_version:1,
+ product_id:product.body.current_product.id,expected_product_version:product.body.current_product.version});
+if(issuedPass.status!==200)throw Error();
+const issuedAt=new Date(issuedPass.body.pass_record.issued_at);
+const dateParts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',
+ day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(issuedAt);
+const parts=Object.fromEntries(dateParts.map(part=>[part.type,part.value]));
+const dayValue=[parts.year,parts.month,parts.day].join('-');
+const slotValue=parts.hour+':'+(Number(parts.minute)<30?'00':'30');
+await trPage.locator('#trainer-member-exclude-zero').uncheck();await nextVisible().waitFor();
+await nextVisible().click();await trPage.waitForFunction(()=>document.querySelector('#trainer-member-code').textContent);
+const rememberedCode=await trPage.locator('#trainer-member-code').textContent();
+
+stage='training-normal-timing';
+const trainingPath='/api/v1/trainer/training', trainingAck=trPage.locator('#trainer-member-training-message');
+const choice=trPage.locator('#trainer-member-training-order'),saveTraining=trPage.locator('#trainer-member-training-save');
+const isTraining=request=>request.method()==='POST'&&request.url().endsWith(trainingPath);
+async function fillTraining(branchId){
+ await trPage.locator('#trainer-member-training-branch').selectOption(branchId);
+ await trPage.locator('#trainer-member-training-day').fill(dayValue);
+ await trPage.locator('#trainer-member-training-start').selectOption(slotValue);
+}
+async function timingPreview(){
+ if(!await choice.isHidden())throw Error();
+ const response=trPage.waitForResponse(r=>isTraining(r.request()));
+ await saveTraining.click();const actual=await response;
+ const result=await actual.json();
+ if(actual.status()!==200||result.status!=='order_required')throw Error();
+ const issuedAfter=result.options.filter(option=>option.allowed&&option.after.some(
+  ([kind,at])=>kind==='pass_issued'&&at.split(' ')[0]===parts.hour+':'+parts.minute));
+ if(issuedAfter.length!==1)throw Error();
+ const key=issuedAfter[0].key;
+ await choice.waitFor();
+ const option=choice.locator('option[value="'+key+'"]');
+ await option.waitFor({state:'attached'});
+ if(await choice.inputValue()!==''||await option.isDisabled()||
+    !(await option.textContent()).includes('이용권 발급 후'))throw Error();
+ await choice.selectOption(key);
+ return actual.request().postDataJSON();
+}
+await trPage.locator('#trainer-member-training-open').click();await fillTraining(b);
+const firstTraining=await timingPreview();
+checks.training_browser_requires_order_in_actual_slot=rememberedCode===thirdId&&
+ firstTraining.start===slotValue&&firstTraining.day===dayValue&&firstTraining.timing_choice===null&&
+ await trPage.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+
+stage='training-normal-ack-loss';
+let normalPosts=0,postedChoice=false,verified=false;
+const countTraining=request=>{if(isTraining(request))normalPosts++;};
+trPage.on('request',countTraining);
+const failAck=async route=>{
+ postedChoice=!!route.request().postDataJSON().timing_choice;
+ const response=await route.fetch(),body=await response.json();
+ verified=response.status()===200&&body.status==='recorded'&&
+  Object.keys(body.receipt).sort().join(',')==='id,performed_branch,slot_start'&&
+  body.receipt.id===firstTraining.operation_id;
+ await route.abort('failed');
+};
+await trPage.route('**'+trainingPath,failAck,{times:1});
+await saveTraining.click();
+await trPage.waitForFunction(()=>document.querySelector('#trainer-member-training-message').textContent.includes('등록 결과를 확인할 수 없습니다'));
+await trPage.locator('#trainer-member-training-check').click();
+await trPage.waitForFunction(()=>document.querySelector('#trainer-member-training-message').textContent.includes('이전 PT 진행 내역이 등록되었습니다'));
+checks.training_browser_recovers_real_committed_ack_without_replay=postedChoice&&verified&&
+ normalPosts===1&&await trainingAck.isVisible();
+trPage.off('request',countTraining);
+
+stage='training-p2-visible-code-and-no-contact';
+const oldMembership='/admin/members/'+thirdId+'/supports/'+trainer;
+const releaseCurrent=await api(oldMembership,{operation_id:await uuid(),expected_support_version:1,
+ expected_member_version:1,desired_granted:false});
+if(releaseCurrent.status!==200)throw Error();
+await trPage.locator('#trainer-member-refresh').click();
+await trPage.getByText('조회할 회원이 없습니다.',{exact:true}).waitFor();
+const deniedAfter=await api('/trainer/members/'+rememberedCode,undefined,trPage);
+await trPage.locator('#trainer-member-training-past').click();
+await trPage.locator('#trainer-member-training-code').fill(rememberedCode);
+await fillTraining(a);await timingPreview();
+const pastSave=trPage.waitForResponse(r=>isTraining(r.request()));
+await saveTraining.click();const past=await pastSave;
+await trPage.waitForFunction(()=>document.querySelector('#trainer-member-training-message').textContent.includes('PT 진행 내역을 등록했습니다'));
+checks.training_browser_p2_uses_existing_code_without_pii=deniedAfter.status===404&&
+ await viewList.count()===0&&await summary.isHidden()&&past.status()===200&&
+ (await past.json()).status==='recorded';
+
+async function sameSlot(expected){
+ await trPage.locator('#trainer-member-training-past').click();
+ await trPage.locator('#trainer-member-training-code').fill(rememberedCode);
+ await fillTraining(a);
+ const response=trPage.waitForResponse(r=>isTraining(r.request()));
+ await saveTraining.click();const actual=await response,result=await actual.json();
+ if(actual.status()!==200||result.status!=='separate_confirmation_required'||
+    result.existing_count!==expected||!result.latest_recorded_at.endsWith('+09:00')||
+    Object.keys(result).sort().join(',')!=='confirmation,existing_count,latest_recorded_at,status')throw Error();
+ const confirm=trPage.locator('#trainer-member-training-confirm');
+ await confirm.waitFor();
+ const prior=await trPage.locator('#trainer-member-training-prior').textContent();
+ if(await confirm.isChecked()||!prior.includes(expected+'건')||!prior.includes('최근 저장')||
+    !prior.includes('한국 시간'))throw Error();
+ return confirm;
+}
+stage='training-separate-confirmation';
+await sameSlot(1);
+await trPage.locator('#trainer-member-training-cancel').click();
+await trPage.getByText('추가 등록을 취소했습니다.',{exact:true}).waitFor();
+const confirmed=await sameSlot(1);
+await confirmed.check();await timingPreview();
+const separateSave=trPage.waitForResponse(r=>isTraining(r.request()));
+await saveTraining.click();const separateResponse=await separateSave;
+await trPage.waitForFunction(()=>document.querySelector('#trainer-member-training-message').textContent.includes('PT 진행 내역을 등록했습니다'));
+checks.training_browser_separate_confirmation_cancels_then_commits=separateResponse.status()===200&&
+ (await separateResponse.json()).status==='recorded'&&!!separateResponse.request().postDataJSON().separate_confirmation;
+stage='training-close-unresolved-after-reload';
+const nextSeparate=await sameSlot(2);
+await nextSeparate.check();await timingPreview();
+let delayedPayload;
+const heldBeforeAdmission=async route=>{
+ delayedPayload=route.request().postDataJSON();
+ await route.abort('failed');
+};
+await trPage.route('**'+trainingPath,heldBeforeAdmission,{times:1});
+await saveTraining.click();
+await trPage.waitForFunction(()=>document.querySelector('#trainer-member-training-message')
+ .textContent.includes('등록 결과를 확인할 수 없습니다'));
+if(!delayedPayload?.timing_choice)throw Error();
+await trPage.reload();
+await trPage.getByText('조회할 회원이 없습니다.',{exact:true}).waitFor();
+const openReceipt=trPage.locator('#trainer-member-training-check');
+const closeReceipt=trPage.locator('#trainer-member-training-close');
+await openReceipt.click();await closeReceipt.waitFor();
+const closeResponse=trPage.waitForResponse(r=>r.request().method()==='POST'&&
+ r.url().endsWith('/receipts/'+delayedPayload.operation_id+'/close'));
+await closeReceipt.click();const closedBeforeArrival=await closeResponse;
+const later=await api('/trainer/training',delayedPayload,trPage);
+await openReceipt.waitFor({state:'hidden'});
+checks.training_browser_close_after_reload_blocks_late_original=closedBeforeArrival.status()===200&&
+ (await closedBeforeArrival.json()).status==='closed'&&later.status===410&&
+ later.body.detail==='operation_closed'&&await closeReceipt.isHidden();
+
 await trainerContext.close();
 for(const key of required)if(checks[key]!==true)throw Error();
 fs.writeFileSync(path.join(R,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));

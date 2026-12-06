@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from y3management.contracts import Rejected
+from y3management.contracts import HistoryFact, Rejected
 from y3management.iam.public import Caller
 from y3management.organization.public import (
     AssignmentCandidate,
@@ -42,6 +42,24 @@ class Organization:
             {"id": ident, "org": organization_id, "code": code, "name": name},
         )
         return Branch(ident, code, name)
+
+    def recording_branches(self, org: UUID) -> tuple[Branch, ...]:
+        rows = self.s.execute(
+            text("""SELECT id,code,name FROM organization_branches
+              WHERE organization_id=:o ORDER BY code,id"""),
+            {"o": org},
+        )
+        return tuple(Branch(*row) for row in rows)
+
+    def operating_origin(self, org: UUID, branch: UUID) -> HistoryFact[bool] | None:
+        row = self.s.execute(
+            text("""SELECT observed_at,active FROM organization_branch_operating_origins
+              WHERE organization_id=:o AND branch_id=:i"""),
+            {"o": org, "i": branch},
+        ).first()
+        if row is None:
+            return None
+        return HistoryFact(row.observed_at, str(branch), row.active)
 
     def require_branch(self, organization_id: UUID, branch_id: UUID) -> None:
         row = self.s.execute(

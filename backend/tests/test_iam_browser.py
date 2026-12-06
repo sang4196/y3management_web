@@ -457,7 +457,9 @@ def run_browser(
             finally:
                 qa_stop_process(browser_process)
         else:
-            result = subprocess.run(args, capture_output=True, timeout=90)
+            # The combined support and PT profile exercises 27 complete browser interactions.
+            budget = 150 if individual_support else 90
+            result = subprocess.run(args, capture_output=True, timeout=budget)
         (root / "browser.log").write_bytes(result.stdout + result.stderr)
         stage_match = re.search(
             rb"(?:PASSWORD|EMERGENCY|HANDOFF|WORKFORCE|TRAINER)_BROWSER_FAILED "

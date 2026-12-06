@@ -2,12 +2,13 @@
 
 from dataclasses import asdict
 from decimal import Decimal
+from itertools import pairwise
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from y3management.contracts import Rejected
+from y3management.contracts import HistoryFact, Rejected
 from y3management.iam.public import Caller
 from y3management.workforce.base_infrastructure import BaseRepository
 from y3management.workforce.public import (
@@ -24,6 +25,7 @@ from y3management.workforce.public import (
     TrainerHomeResult,
     TrainerIdentityFact,
     TrainerPage,
+    TrainerParticipation,
     TrainerStateChange,
     TrainerStateRequest,
     TrainerStateResult,
@@ -340,6 +342,56 @@ class Repository:
             now,
             self.identity(fact.organization_id, fact.trainer_id),
         ), (change if changed else None)
+
+    def recording_trainer(self, fact: TrainerIdentityFact) -> TrainerParticipation:
+        args = {"o": fact.organization_id, "t": fact.trainer_id}
+        homes = self.s.execute(
+            text("""SELECT recorded_at,trainer_version AS v,home_branch_id AS branch,
+                 NULL::uuid AS before_branch,registration_operation_id AS source
+              FROM workforce_trainer_home_origins WHERE organization_id=:o AND trainer_id=:t
+              UNION ALL
+              SELECT recorded_at,after_version,after_home_branch_id,
+                before_home_branch_id,operation_id
+              FROM workforce_trainer_home_transitions WHERE organization_id=:o AND trainer_id=:t
+              ORDER BY v"""),
+            args,
+        ).all()
+        states = self.s.execute(
+            text("""SELECT recorded_at,trainer_version AS v,active,NULL::boolean AS before_active,
+                 registration_operation_id AS source
+              FROM workforce_trainer_state_origins WHERE organization_id=:o AND trainer_id=:t
+              UNION ALL
+              SELECT recorded_at,after_version,after_active,before_active,operation_id
+              FROM workforce_trainer_state_transitions WHERE organization_id=:o AND trainer_id=:t
+              ORDER BY v"""),
+            args,
+        ).all()
+        if (
+            not homes
+            or not states
+            or homes[-1].branch != fact.home_branch_id
+            or states[-1].active != fact.active
+            or any(
+                left.branch != right.before_branch or left.recorded_at > right.recorded_at
+                for left, right in pairwise(homes)
+            )
+            or any(
+                left.active != right.before_active or left.recorded_at > right.recorded_at
+                for left, right in pairwise(states)
+            )
+        ):
+            raise Rejected(409, "history_unconfirmed")
+        return TrainerParticipation(
+            tuple(
+                HistoryFact(r.recorded_at, str(r.source or fact.trainer_id), r.branch)
+                for r in homes
+            ),
+            tuple(
+                HistoryFact(r.recorded_at, str(r.source or fact.trainer_id), r.active)
+                for r in states
+            ),
+            self.compensation(fact.organization_id, fact.trainer_id),
+        )
 
     def compensation(self, org: UUID, trainer: UUID) -> CompensationState:
         row = self.s.execute(

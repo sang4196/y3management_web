@@ -4,7 +4,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import asdict, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 
@@ -27,6 +27,7 @@ from y3management.audit.public import (
     PassStateChanged,
     PasswordEmergencyEvent,
     ProductEvent,
+    RecordedTraining,
     SupportChanged,
     TrainerHomeEvent,
     TrainerIdentityEvent,
@@ -55,6 +56,7 @@ from y3management.iam.public import (
     Preparation,
     Reservation,
     ResetState,
+    RoleActorSnapshot,
     Setup,
     TrainerAccountState,
     TrainerOperation,
@@ -97,8 +99,10 @@ from y3management.pt_operations.public import (
     PassStateCommand,
     PassStatePage,
     PassStateResult,
+    PriorTraining,
     Product,
     ProductPage,
+    SeparateTrainingRequired,
     SupportCandidate,
     SupportCandidates,
     SupportCommand,
@@ -108,6 +112,20 @@ from y3management.pt_operations.public import (
     SupportPage,
     SupportResult,
     SupportSnapshot,
+    TrainingCommand,
+    TrainingOrderRequired,
+    TrainingReceipt,
+    TrainingRecord,
+)
+from y3management.pt_recording import (
+    ConfirmedTraining,
+    RecordingFacts,
+    branch_history,
+    choose_training,
+    command_digest,
+    separate_confirmation,
+    session_payment,
+    slot_start,
 )
 from y3management.uow import UnitOfWork, Work
 from y3management.workforce.public import (
@@ -384,7 +402,8 @@ class Service:
             actor_snapshot = w.roles.snapshot(a)
             w.iam.require_master(a.caller)
             b = w.organization.create_branch(a.caller, code, name)
-            w.audit.append(event("branch_create", a.caller, b.id, branch=b))
+            created = event("branch_create", a.caller, b.id, branch=b)
+            w.audit.append(replace(created, after_state="OPERATING_AT_CREATION"))
             w.roles.confirm_actor(actor_snapshot, self_change=False, touch=True)
             return b
 
@@ -2153,6 +2172,184 @@ class Service:
             result = w.membership.trainer_members(org, ids, query, offset, limit)
             w.roles.confirm_actor(snapshot, self_change=False)
             return result
+
+    def training_branches(self, auth: str | None, *, expected_actor: UUID) -> tuple[Branch, ...]:
+        with self.uow.open() as w:
+            a, _ = self._trainer_member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            result = w.organization.recording_branches(a.caller.organization_id)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def training_receipt(
+        self, auth: str | None, operation: UUID, *, expected_actor: UUID
+    ) -> TrainingReceipt:
+        with self.uow.open() as w:
+            a, trainer = self._trainer_member_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            result = w.recordings.receipt(
+                a.caller.organization_id, a.caller.account_id, trainer.trainer_id, operation, None
+            )
+            closed = result is None and w.recordings.operation_closed(
+                a.caller.organization_id, a.caller.account_id, trainer.trainer_id, operation
+            )
+            w.roles.confirm_actor(actor, self_change=False)
+            if closed:
+                raise Rejected(410, "operation_closed")
+            if result is None:
+                raise Rejected(404, "not_found")
+            return result
+
+    def close_training_operation(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        operation: UUID,
+        *,
+        expected_actor: UUID,
+    ) -> TrainingReceipt | None:
+        with self.uow.open() as w:
+            a, trainer = self._trainer_member_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            snapshot = w.roles.snapshot(a)
+            org, account = a.caller.organization_id, a.caller.account_id
+            result = w.recordings.receipt(org, account, trainer.trainer_id, operation, None)
+            changed = result is None and w.recordings.close_operation(
+                org, account, trainer.trainer_id, operation
+            )
+            w.roles.confirm_actor(snapshot, self_change=False, touch=changed)
+            return result
+
+    def record_training(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        command: TrainingCommand,
+        *,
+        expected_actor: UUID,
+    ) -> TrainingReceipt | TrainingOrderRequired | SeparateTrainingRequired:
+        requested = slot_start(command)
+        digest = command_digest(command)
+        with self.uow.open() as w:
+            a, trainer = self._trainer_member_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            org, account = a.caller.organization_id, a.caller.account_id
+            trainer_id = trainer.trainer_id
+            existing = w.recordings.receipt(org, account, trainer_id, command.operation_id, digest)
+            if existing is not None:
+                w.roles.confirm_actor(actor, self_change=False)
+                return existing
+            if w.recordings.operation_closed(org, account, trainer_id, command.operation_id):
+                raise Rejected(410, "operation_closed")
+            now = w.iam.now()
+            if requested >= now:
+                raise Rejected(422, "training_in_future")
+
+            prior = w.recordings.prior_training(
+                org, trainer_id, command.member_id, command.performed_branch, requested
+            )
+            if prior is not None:
+                expected = separate_confirmation(command, org, account, trainer_id, prior.digest)
+                if command.separate_confirmation != expected:
+                    w.roles.confirm_actor(actor, self_change=False)
+                    return SeparateTrainingRequired(prior.count, prior.latest_recorded_at, expected)
+            elif command.separate_confirmation is not None:
+                raise Rejected(409, "separate_confirmation_changed")
+
+            branch, origin = w.organization.recording_branch(org, command.performed_branch)
+            origin = origin or w.audit.recording_branch_origin(org, command.performed_branch)
+            if origin is None:
+                raise Rejected(409, "history_unconfirmed")
+            passes = w.recordings.passes_for_training(
+                org, command.member_id, requested, min(now, requested + timedelta(minutes=30))
+            )
+            support = w.recordings.support_for_training(org, command.member_id, trainer_id)
+            if not (
+                any(fact.value for fact in support)
+                or any(fact.value == trainer_id for p in passes for fact in p.assignment)
+            ):
+                raise Rejected(404, "not_found")
+            participating = w.workforce.recording_trainer(trainer)
+            facts = RecordingFacts(
+                trainer_id,
+                w.membership.recording_member(org, command.member_id),
+                participating,
+                branch_history(
+                    origin,
+                    branch.active,
+                    w.audit.branch_operating_history(org, command.performed_branch),
+                ),
+                passes,
+                support,
+            )
+            answer = choose_training(command, facts, now, (org, account, trainer_id))
+            if isinstance(answer, TrainingOrderRequired):
+                w.roles.confirm_actor(actor, self_change=False)
+                return answer
+            return self._store_training(w, command, actor, facts, answer, requested, digest, prior)
+
+    def _store_training(
+        self,
+        w: Work,
+        command: TrainingCommand,
+        actor: RoleActorSnapshot,
+        facts: RecordingFacts,
+        answer: ConfirmedTraining,
+        requested: datetime,
+        digest: bytes,
+        prior: PriorTraining | None,
+    ) -> TrainingReceipt:
+        caller = actor.authentication.caller
+        month = command.day.replace(day=1)
+        w.settlement.lock_unfinalized_month(caller.organization_id, facts.trainer_id, month)
+        recorded = w.iam.now()
+        if recorded < answer.start_before:
+            raise Rejected(409, "clock_conflict")
+        plan = answer.plan
+        config = facts.trainer.compensation
+        amount = (
+            session_payment(plan.selected, config.rate_percent, config.fixed_amount_won)
+            if plan.trainer_home == command.performed_branch
+            else None
+        )
+        entry = TrainingRecord(
+            command.operation_id,
+            caller.organization_id,
+            caller.account_id,
+            facts.trainer_id,
+            command.member_id,
+            plan.member_version,
+            plan.trainer_home,
+            plan.member_home,
+            command.performed_branch,
+            month,
+            requested,
+            answer.start_from,
+            answer.start_before,
+            recorded,
+            digest,
+            answer.evidence,
+            prior.count if prior else 0,
+            prior.digest if prior else None,
+            config.compensation_version,
+            config.rate_percent,
+            config.fixed_amount_won,
+        )
+        receipt = w.recordings.record(entry, plan.selected, amount)
+        w.audit.append_training(
+            RecordedTraining(
+                caller.organization_id,
+                receipt.id,
+                caller.account_id,
+                facts.trainer_id,
+                command.performed_branch,
+                recorded,
+                answer.evidence,
+            )
+        )
+        w.roles.confirm_actor(actor, self_change=False, touch=True)
+        return receipt
 
     def trainer_member(
         self, auth: str | None, ident: UUID, *, expected_actor: UUID

@@ -7,6 +7,8 @@ from datetime import date, datetime
 from typing import Protocol
 from uuid import UUID
 
+from y3management.contracts import HistoryFact
+
 
 @dataclass(frozen=True)
 class Event:
@@ -119,7 +121,32 @@ class BranchStateChanged:
     after_version: int
 
 
+@dataclass(frozen=True)
+class BranchOperatingEvent:
+    at: datetime
+    reference: UUID
+    before: bool
+    after: bool
+
+
+@dataclass(frozen=True)
+class RecordedTraining:
+    organization_id: UUID
+    session_id: UUID
+    actor_id: UUID
+    trainer_id: UUID
+    performed_branch: UUID
+    recorded_at: datetime
+    timing_evidence: str
+
+
 class AuditPort(Protocol):
+    def recording_branch_origin(self, org: UUID, branch: UUID) -> HistoryFact[bool] | None: ...
+    def branch_operating_history(
+        self, org: UUID, branch: UUID
+    ) -> tuple[BranchOperatingEvent, ...]: ...
+    def append_training(self, event: RecordedTraining) -> None: ...
+
     def append_branch_state(self, event: BranchStateChanged) -> None: ...
 
     def append_branch_contact(self, event: BranchContactChanged) -> None: ...

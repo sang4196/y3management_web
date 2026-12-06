@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Literal, Protocol
 from uuid import UUID
 
+from y3management.contracts import HistoryFact
 from y3management.iam.public import Caller
 from y3management.organization.public import AssignmentCandidate, MemberBranchFact
 
@@ -99,7 +100,17 @@ class TrainerMemberPage:
     total: int
 
 
+@dataclass(frozen=True)
+class MemberParticipation:
+    version: int
+    home_branch_id: UUID
+    active: bool
+
+
 class MembershipPort(Protocol):
+    def recording_member(
+        self, org: UUID, member: UUID
+    ) -> tuple[HistoryFact[MemberParticipation], ...]: ...
     def trainer_members(
         self, org: UUID, ids: tuple[UUID, ...], query: str | None, offset: int, limit: int
     ) -> TrainerMemberPage: ...

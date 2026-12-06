@@ -1,8 +1,17 @@
 """Framework-free shared failures; never include submitted values."""
 
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 type CommitPhase = Literal["starting", "confirmed", "rejected"]
+
+
+@dataclass(frozen=True)
+class HistoryFact[T]:
+    at: datetime
+    reference: str
+    value: T
 
 
 class Rejected(Exception):
