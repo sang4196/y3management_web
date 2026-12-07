@@ -116,6 +116,9 @@ class Organization:
             raise Rejected(409, "conflict")
         return before, self._repo.rename_branch(caller.organization_id, before, name)
 
+    def historical_branch_names(self, org: UUID, ids: set[UUID]) -> dict[UUID, str]:
+        return self._repo.historical_branch_names(org, ids)
+
     def recording_branches(self, org: UUID) -> tuple[Branch, ...]:
         return self._repo.recording_branches(org)
 

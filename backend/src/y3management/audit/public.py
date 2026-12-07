@@ -162,7 +162,21 @@ class SupportAmountSaved:
     recorded_at: datetime
 
 
+@dataclass(frozen=True)
+class PerformanceSaved:
+    organization_id: UUID
+    id: UUID
+    actor_id: UUID
+    trainer_id: UUID
+    recorded_at: datetime
+
+
 class AuditPort(Protocol):
+    def append_performance(self, event: PerformanceSaved) -> None: ...
+    def home_sources(
+        self, org: UUID, trainer: UUID
+    ) -> tuple[set[UUID], tuple[UUID, UUID, UUID] | None]: ...
+
     def append_support_amount(self, event: SupportAmountSaved) -> None: ...
 
     def append_cancellation(self, event: CancelledTraining) -> None: ...

@@ -13,6 +13,15 @@ class Settlement:
     def __init__(self, session: Session) -> None:
         self.s = session
 
+    def require_unfinalized_month(self, org: UUID, trainer: UUID, month: date) -> None:
+        status = self.s.scalar(
+            text("""SELECT status FROM settlement_months WHERE organization_id=:o
+           AND trainer_id=:t AND month=:m"""),
+            {"o": org, "t": trainer, "m": month},
+        )
+        if status is not None and status != "UNFINALIZED":
+            raise Rejected(409, "settlement_finalized")
+
     def lock_unfinalized_month(self, org: UUID, trainer: UUID, month: date) -> None:
         args = {"o": org, "t": trainer, "m": month}
         self.s.execute(

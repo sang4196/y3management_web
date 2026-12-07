@@ -1,0 +1,9 @@
+[
+  "trusted_admin_mobile_entry",
+  "unknown_abandons_without_credit",
+  "three_proven_windows",
+  "stale_window_reconfirmed",
+  "ack_loss_blocks_repeat_across_reload",
+  "current_authority_and_historical_cost",
+  "explicit_close_rejects_late_post"
+]

@@ -43,6 +43,14 @@ class Organization:
         )
         return Branch(ident, code, name)
 
+    def historical_branch_names(self, org: UUID, ids: set[UUID]) -> dict[UUID, str]:
+        rows = self.s.execute(
+            text("""SELECT id,name FROM organization_branches
+          WHERE organization_id=:org AND id=ANY(CAST(:ids AS uuid[]))"""),
+            {"org": org, "ids": list(ids)},
+        )
+        return {r.id: r.name for r in rows}
+
     def recording_branches(self, org: UUID) -> tuple[Branch, ...]:
         rows = self.s.execute(
             text("""SELECT id,code,name FROM organization_branches

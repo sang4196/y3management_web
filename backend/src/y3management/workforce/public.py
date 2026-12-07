@@ -104,6 +104,100 @@ class ManagedSupportClass:
     amount_won: str | None
 
 
+@dataclass(frozen=True, repr=False)
+class PerformanceCommand:
+    operation_id: UUID
+    occurred_on: date
+    description: str
+    amount_won: str
+    choice: str | None = None
+
+
+@dataclass(frozen=True, repr=False)
+class HomeEvidence:
+    at: datetime
+    version: int
+    branch: UUID
+    origin: str | None
+    movement: UUID | None
+
+
+@dataclass(frozen=True, repr=False)
+class PerformanceInterval:
+    source: HomeEvidence
+    begin: datetime
+    end: datetime
+    end_move: UUID | None
+    explicit: bool
+    branch_name: str
+
+
+@dataclass(frozen=True)
+class PerformanceOption:
+    key: str
+    branch: UUID
+    branch_name: str
+    begin: datetime
+    end: datetime
+    start_kind: str
+
+
+@dataclass(frozen=True)
+class PerformanceChoiceRequired:
+    options: tuple[PerformanceOption, ...]
+
+
+@dataclass(frozen=True, repr=False)
+class PerformanceReceipt:
+    id: UUID
+    trainer_id: UUID
+    occurred_on: date
+    month: date
+    description: str
+    amount_won: str
+    cost_branch: UUID
+    cost_branch_name: str
+    recorded_at: datetime
+
+
+class PerformancePort(Protocol):
+    def canonical(self, cmd: PerformanceCommand) -> PerformanceCommand: ...
+    def digest(self, cmd: PerformanceCommand, trainer: UUID) -> bytes: ...
+    def home_evidence(
+        self,
+        fact: TrainerIdentityFact,
+        audit_moves: set[UUID],
+        audit_registration: tuple[UUID, UUID, UUID] | None,
+        now: datetime,
+    ) -> tuple[HomeEvidence, ...]: ...
+    def decide(
+        self,
+        caller: Caller,
+        trainer: UUID,
+        cmd: PerformanceCommand,
+        history: tuple[HomeEvidence, ...],
+        names: dict[UUID, str],
+        now: datetime,
+    ) -> PerformanceInterval | PerformanceChoiceRequired: ...
+    def receipt(
+        self, caller: Caller, trainer: UUID, op: UUID, digest: bytes | None = None
+    ) -> PerformanceReceipt | None: ...
+    def closed(self, caller: Caller, trainer: UUID, op: UUID) -> bool: ...
+    def close(self, caller: Caller, trainer: UUID, op: UUID) -> bool: ...
+    def save(
+        self,
+        caller: Caller,
+        fact: TrainerIdentityFact,
+        cmd: PerformanceCommand,
+        interval: PerformanceInterval,
+        digest: bytes,
+        at: datetime,
+    ) -> PerformanceReceipt: ...
+    def month(
+        self, org: UUID, trainer: UUID, month: date, offset: int, limit: int
+    ) -> tuple[PerformanceReceipt, ...]: ...
+
+
 class SupportAmountPort(Protocol):
     def canonical(self, command: SupportAmountChange) -> SupportAmountChange: ...
     def current(self, org: UUID, sessions: list[UUID]) -> dict[UUID, tuple[int, str]]: ...

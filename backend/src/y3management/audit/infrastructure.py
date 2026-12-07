@@ -31,6 +31,7 @@ from y3management.audit.public import (
     PassIssued,
     PassStateChanged,
     PasswordEmergencyEvent,
+    PerformanceSaved,
     ProductEvent,
     RecordedTraining,
     SupportAmountSaved,
@@ -65,6 +66,37 @@ class Audit:
             {"o": org, "b": branch},
         )
         return tuple(BranchOperatingEvent(*row) for row in rows)
+
+    def append_performance(self, event: PerformanceSaved) -> None:
+        self.s.execute(
+            text("""INSERT INTO audit_additional_performance_events
+            (organization_id,id,actor_id,trainer_id,recorded_at)
+            VALUES(:organization_id,:id,:actor_id,:trainer_id,:recorded_at)"""),
+            asdict(event),
+        )
+
+    def home_sources(
+        self, org: UUID, trainer: UUID
+    ) -> tuple[set[UUID], tuple[UUID, UUID, UUID] | None]:
+        args = {"org": org, "t": trainer}
+        moves = set(
+            self.s.scalars(
+                text("""SELECT operation_id FROM audit_trainer_home_events
+              WHERE organization_id=:org AND trainer_id=:t"""),
+                args,
+            )
+        )
+        registration = self.s.execute(
+            text("""SELECT operation_id,actor_id,target_home FROM audit_workforce_initial_events
+              WHERE organization_id=:org AND trainer_id=:t
+                AND event_kind='trainer_registered' AND version=1"""),
+            args,
+        ).first()
+        return moves, (
+            registration.operation_id,
+            registration.actor_id,
+            registration.target_home,
+        ) if registration else None
 
     def append_support_amount(self, event: SupportAmountSaved) -> None:
         self.s.execute(

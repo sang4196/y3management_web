@@ -10,7 +10,7 @@ from fastapi import APIRouter, FastAPI, Header, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -28,6 +28,7 @@ from y3management.iam.public import (
 )
 from y3management.membership.public import MemberCommand, MemberValues
 from y3management.organization.public import BRANCH_CONTACT_MAX_LENGTH, BRANCH_NAME_MAX_LENGTH
+from y3management.performance_ui import PERFORMANCE_PAGE, PERFORMANCE_SCRIPT
 from y3management.pt_operations.public import (
     AdjustmentCommand,
     AssignmentCommand,
@@ -47,6 +48,8 @@ from y3management.workforce.public import (
     BaseCommand,
     BaseQuery,
     CompensationRequest,
+    PerformanceChoiceRequired,
+    PerformanceCommand,
     RegisterTrainer,
     SupportAmountChange,
     TrainerHomeRequest,
@@ -99,6 +102,21 @@ class Input(BaseModel):
 
 PageOffset = Annotated[int, Query(ge=0, le=9223372036854775807)]
 PageLimit = Annotated[int, Query(ge=1, le=100)]
+
+
+class PerformanceInput(Input):
+    operation_id: UUID
+    occurred_on: date
+    description: str = Field(strict=True, repr=False)
+    amount_won: str = Field(strict=True, repr=False)
+    choice: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", repr=False)
+
+    @field_validator("occurred_on", mode="before")
+    @classmethod
+    def exact_day(cls, value: object) -> str:
+        if not isinstance(value, str) or len(value) != 10 or value[4:5] != "-" or value[7:8] != "-":
+            raise ValueError("invalid_request")
+        return value
 
 
 class SupportPayInput(Input):
@@ -521,6 +539,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
                 "/api/v1/trainer/training",
                 "/api/v1/admin/training-cancellations/",
                 "/api/v1/admin/support-pay/",
+                "/api/v1/admin/additional-performances/",
                 "/api/v1/admin/member-operations",
                 "/api/v1/admin/member-home-operations",
                 "/api/v1/admin/products",
@@ -1941,6 +1960,69 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             )
         )
 
+    @router.get("/admin/additional-performances/trainers/{trainer}/records")
+    def performance_month(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        month: date,
+        offset: PageOffset = 0,
+        limit: PageLimit = 25,
+    ) -> object:
+        workforce_query(request, {"month", "offset", "limit"})
+        return [
+            asdict(r)
+            for r in service(request).performance_month(
+                read(request), trainer, month, offset, limit, expected_actor=expected_actor
+            )
+        ]
+
+    @router.post("/admin/additional-performances/trainers/{trainer}/records")
+    def register_performance(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        body: PerformanceInput,
+    ) -> object:
+        workforce_query(request, set())
+        result = service(request).register_performance(
+            *write(request),
+            trainer,
+            PerformanceCommand(**body.model_dump()),
+            expected_actor=expected_actor,
+        )
+        if isinstance(result, PerformanceChoiceRequired):
+            return {
+                "status": "home_choice_required",
+                "options": [asdict(row) for row in result.options],
+            }
+        return {"status": "registered", "receipt": asdict(result)}
+
+    @router.get("/admin/additional-performances/trainers/{trainer}/operations/{operation}")
+    def performance_receipt(
+        request: Request, expected_actor: ExpectedOperatorActor, trainer: UUID, operation: UUID
+    ) -> object:
+        workforce_query(request, set())
+        result = service(request).performance_operation(
+            read(request), trainer, operation, expected_actor=expected_actor
+        )
+        assert result is not None
+        return asdict(result)
+
+    @router.post("/admin/additional-performances/trainers/{trainer}/operations/{operation}/close")
+    def close_performance(
+        request: Request, expected_actor: ExpectedOperatorActor, trainer: UUID, operation: UUID
+    ) -> object:
+        workforce_query(request, set())
+        auth, nonce = write(request)
+        result = service(request).performance_operation(
+            auth, trainer, operation, expected_actor=expected_actor, close=True, nonce=nonce
+        )
+        return (
+            {"status": "registered", "receipt": asdict(result)} if result else {"status": "closed"}
+        )
+
+    @router.get("/admin/additional-performances/trainers")
     @router.get("/admin/support-pay/trainers")
     def support_pay_trainers(
         request: Request,
@@ -2420,6 +2502,17 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
 <button disabled>설정</button></form><p id="result" role="status"></p><a href="/login">로그인</a>
 <script src="/trainer-account.js"></script></html>"""
 
+    @app.get("/additional-performances", response_class=HTMLResponse)
+    def performance_page(request: Request) -> str:
+        caller = service(request).me(read(request))
+        if not (caller.master or caller.branch_id):
+            raise Rejected(403, "forbidden")
+        return PERFORMANCE_PAGE
+
+    @app.get("/additional-performances.js")
+    def performance_script() -> Response:
+        return Response(PERFORMANCE_SCRIPT, media_type="application/javascript")
+
     @app.get("/support-pay", response_class=HTMLResponse)
     def support_pay_page(request: Request) -> str:
         caller = service(request).me(read(request))
@@ -2476,6 +2569,7 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
         if caller.master or caller.branch_id:
             link += (
                 '<a id="pass-management-link" href="/pass-management">이용권 만료·횟수 관리</a>'
+                '<a id="performance-link" href="/additional-performances">추가실적 등록</a>'
                 '<a id="support-pay-link" href="/support-pay">지원 수업 보상</a>'
                 '<a id="training-cancellations-link" href="/training-cancellations">'
                 "PT 진행 취소</a>"
@@ -2639,6 +2733,7 @@ if(identity.roles.some(r=>r.role==='ADMIN'||r.role==='OPERATOR')){
  const passes=document.createElement('a');passes.id='passes-link';passes.href='/passes';
  passes.textContent='이용권 발급';out.after(passes);}
 document.getElementById('support-pay-link')?.remove();
+document.getElementById('performance-link')?.remove();
 document.getElementById('training-cancellations-link')?.remove();
 document.getElementById('pass-management-link')?.remove();
 if(identity.roles.some(r=>r.role==='ADMIN')){
@@ -2648,7 +2743,10 @@ if(identity.roles.some(r=>r.role==='ADMIN')){
  const cancel=document.createElement('a');cancel.id='training-cancellations-link';
  cancel.href='/training-cancellations';cancel.textContent='PT 진행 취소';out.after(cancel);
  const pay=document.createElement('a');pay.id='support-pay-link';pay.href='/support-pay';
- pay.textContent='지원 수업 보상';out.after(pay);}
+ pay.textContent='지원 수업 보상';out.after(pay);
+ const perf=document.createElement('a');perf.id='performance-link';
+ perf.href='/additional-performances';
+ perf.textContent='추가실적 등록';out.after(perf);}
 const old=document.getElementById('lifecycle-link');if(old)old.remove();
 if(identity.capabilities.includes('accounts:manage')){
  document.getElementById('products-link')?.remove();
@@ -4426,6 +4524,7 @@ input,select,button{max-width:100%;font:inherit}
 label{display:block;margin:12px 0}
 input,select{display:block;width:100%;padding:8px}
 button{padding:8px;margin:4px;white-space:normal;overflow-wrap:anywhere}
+#additional-performances li,#additional-performances p{overflow-wrap:anywhere}
 #members button{display:block;width:100%;text-align:left;margin:4px 0}
 #trainer-member-list button{display:block;width:100%;text-align:left;margin:4px 0}
 #trainer-member-exclude-zero{display:inline;width:auto}

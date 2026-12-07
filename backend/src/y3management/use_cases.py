@@ -28,6 +28,7 @@ from y3management.audit.public import (
     PassIssued,
     PassStateChanged,
     PasswordEmergencyEvent,
+    PerformanceSaved,
     ProductEvent,
     RecordedTraining,
     SupportAmountSaved,
@@ -145,6 +146,9 @@ from y3management.workforce.public import (
     IssueTrainerPage,
     ManagedSupportClass,
     ManagedTrainer,
+    PerformanceChoiceRequired,
+    PerformanceCommand,
+    PerformanceReceipt,
     RegisterTrainer,
     RegistrationResult,
     SupportAmount,
@@ -2187,6 +2191,97 @@ class Service:
         if not (a.caller.master or a.caller.branch_id is not None):
             raise Rejected(403, "forbidden")
         return a
+
+    def performance_month(
+        self,
+        auth: str | None,
+        trainer: UUID,
+        month: date,
+        offset: int,
+        limit: int,
+        *,
+        expected_actor: UUID,
+    ) -> tuple[PerformanceReceipt, ...]:
+        if month.day != 1:
+            raise Rejected(422, "invalid_request")
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            self._trainer_scope(w, a.caller, trainer)
+            result = w.performances.month(a.caller.organization_id, trainer, month, offset, limit)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def performance_operation(
+        self,
+        auth: str | None,
+        trainer: UUID,
+        operation: UUID,
+        *,
+        expected_actor: UUID,
+        close: bool = False,
+        nonce: str | None = None,
+    ) -> PerformanceReceipt | None:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            if close:
+                w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            self._trainer_scope(w, caller, trainer)
+            receipt = w.performances.receipt(caller, trainer, operation)
+            changed = False
+            if receipt is None:
+                if close:
+                    changed = w.performances.close(caller, trainer, operation)
+                elif w.performances.closed(caller, trainer, operation):
+                    raise Rejected(410, "operation_closed")
+                else:
+                    raise Rejected(404, "not_found")
+            w.roles.confirm_actor(actor, self_change=False, touch=changed)
+            return receipt
+
+    def register_performance(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        trainer: UUID,
+        cmd: PerformanceCommand,
+        *,
+        expected_actor: UUID,
+    ) -> PerformanceChoiceRequired | PerformanceReceipt:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            org = caller.organization_id
+            fact = self._trainer_scope(w, caller, trainer)
+            cmd = w.performances.canonical(cmd)
+            digest = w.performances.digest(cmd, trainer)
+            existing = w.performances.receipt(caller, trainer, cmd.operation_id, digest)
+            if existing:
+                w.roles.confirm_actor(actor, self_change=False)
+                return existing
+            if w.performances.closed(caller, trainer, cmd.operation_id):
+                raise Rejected(410, "operation_closed")
+            month = cmd.occurred_on.replace(day=1)
+            w.settlement.require_unfinalized_month(org, trainer, month)
+            now = w.iam.now()
+            moves, registration = w.audit.home_sources(org, trainer)
+            history = w.performances.home_evidence(fact, moves, registration, now)
+            names = w.organization.historical_branch_names(org, {r.branch for r in history})
+            interval = w.performances.decide(caller, trainer, cmd, history, names, now)
+            if isinstance(interval, PerformanceChoiceRequired):
+                w.roles.confirm_actor(actor, self_change=False)
+                return interval
+            w.settlement.lock_unfinalized_month(org, trainer, month)
+            receipt = w.performances.save(caller, fact, cmd, interval, digest, w.iam.now())
+            w.audit.append_performance(
+                PerformanceSaved(org, receipt.id, caller.account_id, trainer, receipt.recorded_at)
+            )
+            w.roles.confirm_actor(actor, self_change=False, touch=True)
+            return receipt
 
     def support_pay_trainers(
         self, auth: str | None, offset: int, limit: int, *, expected_actor: UUID

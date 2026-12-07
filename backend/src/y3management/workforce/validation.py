@@ -23,6 +23,17 @@ def label(value: str, limit: int) -> str:
     return value.strip()
 
 
+def exact_won(value: str) -> str:
+    # PostgreSQL NUMERIC accepts 131072 integer digits.
+    if (
+        not isinstance(value, str)
+        or len(value) > 131072
+        or re.fullmatch(r"(?:0|[1-9][0-9]*)", value) is None
+    ):
+        raise Rejected(422, "invalid_request")
+    return value
+
+
 def money(value: str) -> str:
     if not isinstance(value, str) or re.fullmatch(r"(?:0|[1-9][0-9]{0,1023})", value) is None:
         raise Rejected(422, "invalid_request")

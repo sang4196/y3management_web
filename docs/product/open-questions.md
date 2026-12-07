@@ -1452,3 +1452,6 @@ CAT-1/CAT-2는 상품명·가격·총횟수·지급방식 명시 필수, 가격0
 기존 Master Organization 전용 관리/공통 Catalog·서비스⇒FIXED와 Product에 Trainer 지급값 없음·발급 Pass 조건 불변을 유지한다.
 판매재개/삭제·NonMaster 일반 조회/Pass 발급·PT/정산은 별도 범위다. [CAT-1/CAT-2 승인](product-decisions.md#review-20261125-catalog-input-state).
 이번 부분 해결로 전체 BR-010이나 다른 OPEN/전역 PROPOSED를 닫지 않으며 구현·자동 검증은 후속이다.
+
+
+2026-12-07 BR-013/MB-010 중 지원 수업 외 추가실적의 금액 상한·날짜 입력과 이동일 구간, 잘못 선택한 구간의 정정·지점 간 대상 교체 절차를 확정했다. 등록 구현과 후속 정정 구현은 별도로 검증한다. [사용자 결정](product-decisions.md#review-20261207-additional-performance)

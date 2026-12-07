@@ -2,7 +2,6 @@
 
 import hashlib
 import json
-import re
 import unicodedata
 from dataclasses import replace
 from datetime import date, datetime
@@ -20,6 +19,7 @@ from y3management.workforce.public import (
     SupportAmountHistory,
     TrainerIdentityFact,
 )
+from y3management.workforce.validation import exact_won
 
 SEOUL = ZoneInfo("Asia/Seoul")
 
@@ -31,11 +31,9 @@ class SupportAmounts:
     def canonical(self, command: SupportAmountChange) -> SupportAmountChange:
         # PostgreSQL NUMERIC represents at most 131072 integer digits. HTTP writes also
         # pass through the existing 8192-byte request body limit before reaching this port.
-        if (
-            len(command.amount_won) > 131072
-            or not re.fullmatch(r"(?:0|[1-9][0-9]*)", command.amount_won)
-            or not 0 <= command.expected_version < 2**63 - 1
-            or any(unicodedata.category(c) in {"Cc", "Cs"} for c in command.reason)
+        exact_won(command.amount_won)
+        if not 0 <= command.expected_version < 2**63 - 1 or any(
+            unicodedata.category(c) in {"Cc", "Cs"} for c in command.reason
         ):
             raise Rejected(422, "invalid_request")
         reason = command.reason.strip()

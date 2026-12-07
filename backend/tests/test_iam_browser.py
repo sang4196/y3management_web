@@ -56,6 +56,7 @@ def run_browser(
     pass_adjustment: bool = False,
     pass_assignment: bool = False,
     individual_support: bool = False,
+    additional_performance: bool = False,
     branch_name: bool = False,
     branch_contact: bool = False,
     trainer: bool = False,
@@ -186,7 +187,9 @@ def run_browser(
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/branch-contact.cjs"
+            "browser/additional-performance.cjs"
+            if additional_performance
+            else "browser/branch-contact.cjs"
             if branch_contact
             else "browser/branch-name.cjs"
             if branch_name
@@ -231,7 +234,9 @@ def run_browser(
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/branch-contact-checks.json"
+            "browser/additional-performance-checks.json"
+            if additional_performance
+            else "browser/branch-contact-checks.json"
             if branch_contact
             else "browser/branch-name-checks.json"
             if branch_name
@@ -477,6 +482,7 @@ def run_browser(
         if (
             branch_contact
             or branch_name
+            or additional_performance
             or individual_support
             or pass_assignment
             or pass_adjustment
@@ -499,7 +505,9 @@ def run_browser(
             _qa_write(
                 qa_root()
                 / (
-                    "latest-branch-contact-failure.json"
+                    "latest-additional-performance-failure.json"
+                    if additional_performance
+                    else "latest-branch-contact-failure.json"
                     if branch_contact
                     else "latest-branch-name-failure.json"
                     if branch_name
@@ -564,7 +572,9 @@ def run_browser(
             "browser": version if re.fullmatch(r"\d+(\.\d+){1,3}", version) else "unknown",
             "scope": "actual trusted HTTPS browser",
             "mode": (
-                "branch-contact"
+                "additional-performance"
+                if additional_performance
+                else "branch-contact"
                 if branch_contact
                 else "branch-name"
                 if branch_name
@@ -599,7 +609,9 @@ def run_browser(
             "run_id": root.parents[2].name,
         }
         evidence = (
-            "latest-branch-contact-browser.json"
+            "latest-additional-performance-browser.json"
+            if additional_performance
+            else "latest-branch-contact-browser.json"
             if branch_contact
             else "latest-branch-name-browser.json"
             if branch_name
