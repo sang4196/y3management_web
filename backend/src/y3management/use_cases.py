@@ -28,6 +28,7 @@ from y3management.audit.public import (
     PassIssued,
     PassStateChanged,
     PasswordEmergencyEvent,
+    PerformanceCorrected,
     PerformanceSaved,
     ProductEvent,
     RecordedTraining,
@@ -135,6 +136,7 @@ from y3management.pt_recording import (
 )
 from y3management.uow import UnitOfWork, Work
 from y3management.workforce.public import (
+    ActionReceipt,
     BaseCommand,
     BasePage,
     BaseQuery,
@@ -146,9 +148,14 @@ from y3management.workforce.public import (
     IssueTrainerPage,
     ManagedSupportClass,
     ManagedTrainer,
+    PerformanceAction,
     PerformanceChoiceRequired,
     PerformanceCommand,
+    PerformanceDetail,
+    PerformanceInterval,
+    PerformanceOffer,
     PerformanceReceipt,
+    PerformanceState,
     RegisterTrainer,
     RegistrationResult,
     SupportAmount,
@@ -2192,6 +2199,232 @@ class Service:
             raise Rejected(403, "forbidden")
         return a
 
+    def correction_month(
+        self,
+        auth: str | None,
+        trainer: UUID,
+        month: date,
+        offset: int,
+        limit: int,
+        *,
+        expected_actor: UUID,
+    ) -> tuple[PerformanceState, ...]:
+        if month.day != 1:
+            raise Rejected(422, "invalid_request")
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            self._trainer_scope(w, a.caller, trainer)
+            result = w.corrections.month(a.caller.organization_id, trainer, month, offset, limit)
+            w.roles.confirm_actor(actor, self_change=False)
+            return result
+
+    def correction_detail(
+        self,
+        auth: str | None,
+        trainer: UUID,
+        record: UUID,
+        offset: int,
+        limit: int,
+        *,
+        expected_actor: UUID,
+    ) -> PerformanceDetail:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            org = caller.organization_id
+            self._trainer_scope(w, caller, trainer)
+            current = w.corrections.state(org, trainer, record)
+            original = w.corrections.original(org, trainer, record)
+            events = w.corrections.events(org, record, offset, limit)
+            status, links, offer = w.corrections.links(org, record)
+            visible = []
+            for link in links:
+                linked = w.workforce.lock_identity(org, link.trainer, exclusive=False)
+                if caller.master or caller.branch_id == linked.home_branch_id:
+                    visible.append(link)
+            w.roles.confirm_actor(actor, self_change=False)
+            return PerformanceDetail(current, original, events, tuple(visible), status, offer)
+
+    def correction_offers(
+        self, auth: str | None, offset: int, limit: int, *, expected_actor: UUID
+    ) -> tuple[PerformanceOffer, ...]:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            items = w.corrections.offers(
+                caller.organization_id, None if caller.master else caller.branch_id, offset, limit
+            )
+            w.roles.confirm_actor(actor, self_change=False)
+            return items
+
+    def correction_destinations(
+        self, auth: str | None, *, expected_actor: UUID
+    ) -> tuple[Branch, ...]:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            branches = w.organization.recording_branches(a.caller.organization_id)
+            w.roles.confirm_actor(actor, self_change=False)
+            return branches
+
+    def correction_operation(
+        self,
+        auth: str | None,
+        trainer: UUID,
+        op: UUID,
+        *,
+        expected_actor: UUID,
+        close: bool = False,
+        nonce: str | None = None,
+    ) -> ActionReceipt | None:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            if close:
+                w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            self._trainer_scope(w, caller, trainer)
+            result = w.corrections.receipt(caller, trainer, op)
+            changed = False
+            if result is None:
+                if close:
+                    changed = w.corrections.close(caller, trainer, op)
+                elif w.corrections.closed(caller, trainer, op):
+                    raise Rejected(410, "operation_closed")
+                else:
+                    raise Rejected(404, "not_found")
+            w.roles.confirm_actor(actor, self_change=False, touch=changed)
+            return result
+
+    def _performance_interval(
+        self,
+        w: Work,
+        caller: Caller,
+        fact: TrainerIdentityFact,
+        cmd: PerformanceCommand,
+        now: datetime,
+        binding: bytes = b"",
+    ) -> PerformanceInterval | PerformanceChoiceRequired:
+        org = caller.organization_id
+        trainer = fact.trainer_id
+        moves, registration = w.audit.home_sources(org, trainer)
+        history = w.performances.home_evidence(fact, moves, registration, now)
+        names = w.organization.historical_branch_names(org, {r.branch for r in history})
+        return w.performances.decide(caller, trainer, cmd, history, names, now, binding)
+
+    def correct_performance(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        trainer: UUID,
+        cmd: PerformanceAction,
+        *,
+        expected_actor: UUID,
+    ) -> ActionReceipt | PerformanceChoiceRequired:
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            org = caller.organization_id
+            cmd = w.corrections.canonical(cmd)
+            # Scope is checked before source/ticket lookup or a committed receipt is returned.
+            ids = sorted({trainer, cmd.replacement_trainer or trainer})
+            facts = {i: self._trainer_scope(w, caller, i) for i in ids}
+            fact = facts[trainer]
+            digest = w.corrections.digest(cmd, trainer)
+            receipt = w.corrections.receipt(caller, trainer, cmd.operation_id, digest)
+            if receipt:
+                w.roles.confirm_actor(actor, self_change=False)
+                return receipt
+            if w.corrections.closed(caller, trainer, cmd.operation_id):
+                raise Rejected(410, "operation_closed")
+            new_fact = facts[cmd.replacement_trainer or trainer]
+            now = w.iam.now()
+            months = set()
+            prior = None
+            source = None
+            if cmd.kind == "claim":
+                assert cmd.offer_id is not None
+                prior = w.corrections.offer(org, cmd.offer_id, dest=fact.home_branch_id)
+                source_id, source_trainer = prior.source, prior.trainer
+                if source_trainer == trainer:
+                    raise Rejected(409, "target_unchanged")
+            else:
+                assert cmd.source_id is not None
+                source_id, source_trainer = cmd.source_id, trainer
+                source = w.corrections.state(org, trainer, source_id)
+                if cmd.kind == "redirect":
+                    assert cmd.offer_id is not None
+                    prior = w.corrections.offer(org, cmd.offer_id, source=source_id)
+                else:
+                    if (
+                        source.kind not in ("original", "edit")
+                        or source.version != cmd.expected_version
+                    ):
+                        raise Rejected(409, "performance_changed")
+                    months.add((trainer, source.record.month))
+            if cmd.destination is not None:
+                if cmd.destination not in w.organization.historical_branch_names(
+                    org, {cmd.destination}
+                ):
+                    raise Rejected(404, "not_found")
+                if cmd.destination == (prior.destination if prior else fact.home_branch_id):
+                    raise Rejected(409, "destination_unchanged")
+            if (
+                cmd.kind == "edit"
+                and source
+                and (cmd.description, cmd.amount_won)
+                == (source.record.description, source.record.amount_won)
+            ):
+                raise Rejected(409, "performance_unchanged")
+            if cmd.occurred_on is not None:
+                months.add((new_fact.trainer_id, cmd.occurred_on.replace(day=1)))
+            for ident, month in sorted(months):
+                w.settlement.require_unfinalized_month(org, ident, month)
+            new_cmd = None
+            interval = None
+            if cmd.kind in ("claim", "replace"):
+                assert cmd.occurred_on is not None and cmd.amount_won and cmd.description
+                new_cmd = PerformanceCommand(
+                    cmd.operation_id, cmd.occurred_on, cmd.description, cmd.amount_won, cmd.choice
+                )
+                binding = w.corrections.digest(replace(cmd, choice=None), trainer)
+                timing = self._performance_interval(w, caller, new_fact, new_cmd, now, binding)
+                if isinstance(timing, PerformanceChoiceRequired):
+                    w.roles.confirm_actor(actor, self_change=False)
+                    return timing
+                interval = timing
+                if (
+                    source
+                    and new_fact.trainer_id == source.record.trainer_id
+                    and cmd.occurred_on == source.record.occurred_on
+                    and interval.source.version == source.source_version
+                ):
+                    raise Rejected(409, "source_unchanged")
+            for ident, month in sorted(months):
+                w.settlement.lock_unfinalized_month(org, ident, month)
+            at = w.iam.now()
+            if (source and at < source.changed_at) or (prior and at < prior.created_at):
+                raise Rejected(409, "clock_conflict")
+            if new_cmd and interval:
+                # A replacement always inserts a fresh registration before linking it.
+                new = w.performances.save(caller, new_fact, new_cmd, interval, digest, at)
+                w.audit.append_performance(
+                    PerformanceSaved(org, new.id, caller.account_id, new_fact.trainer_id, at)
+                )
+            result = w.corrections.append(
+                caller, fact, cmd, source_id, source_trainer, at, digest, prior
+            )
+            w.audit.append_performance_correction(
+                PerformanceCorrected(org, cmd.operation_id, caller.account_id, at)
+            )
+            w.roles.confirm_actor(actor, self_change=False, touch=True)
+            return result
+
     def performance_month(
         self,
         auth: str | None,
@@ -2268,10 +2501,7 @@ class Service:
             month = cmd.occurred_on.replace(day=1)
             w.settlement.require_unfinalized_month(org, trainer, month)
             now = w.iam.now()
-            moves, registration = w.audit.home_sources(org, trainer)
-            history = w.performances.home_evidence(fact, moves, registration, now)
-            names = w.organization.historical_branch_names(org, {r.branch for r in history})
-            interval = w.performances.decide(caller, trainer, cmd, history, names, now)
+            interval = self._performance_interval(w, caller, fact, cmd, now)
             if isinstance(interval, PerformanceChoiceRequired):
                 w.roles.confirm_actor(actor, self_change=False)
                 return interval

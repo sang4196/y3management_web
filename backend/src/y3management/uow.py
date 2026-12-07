@@ -61,9 +61,15 @@ from y3management.pt_operations.supports import Supports
 from y3management.settlement.infrastructure import Settlement
 from y3management.settlement.public import SettlementPort
 from y3management.workforce.application import Workforce
+from y3management.workforce.corrections import Corrections
 from y3management.workforce.infrastructure import Repository as WorkforceRepository
 from y3management.workforce.performances import Performances
-from y3management.workforce.public import PerformancePort, SupportAmountPort, WorkforcePort
+from y3management.workforce.public import (
+    CorrectionPort,
+    PerformancePort,
+    SupportAmountPort,
+    WorkforcePort,
+)
 from y3management.workforce.support_amounts import SupportAmounts
 
 
@@ -79,6 +85,7 @@ class Work:
     workforce: WorkforcePort
     support_amounts: SupportAmountPort
     performances: PerformancePort
+    corrections: CorrectionPort
     roles: TrainerRolesPort
     operators: OperatorRolesPort
     catalog: CatalogPort
@@ -133,6 +140,7 @@ class UnitOfWork:
                     Workforce(WorkforceRepository(session)),
                     SupportAmounts(session),
                     Performances(session, self.settings.iam_key.get_secret_value().encode()),
+                    Corrections(session),
                     TrainerRoles(iam),
                     OperatorRoles(iam),
                     Catalog(CatalogRepository(session)),

@@ -171,7 +171,16 @@ class PerformanceSaved:
     recorded_at: datetime
 
 
+@dataclass(frozen=True)
+class PerformanceCorrected:
+    organization_id: UUID
+    id: UUID
+    actor_id: UUID
+    recorded_at: datetime
+
+
 class AuditPort(Protocol):
+    def append_performance_correction(self, event: PerformanceCorrected) -> None: ...
     def append_performance(self, event: PerformanceSaved) -> None: ...
     def home_sources(
         self, org: UUID, trainer: UUID

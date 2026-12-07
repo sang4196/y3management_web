@@ -5,5 +5,10 @@
   "stale_window_reconfirmed",
   "ack_loss_blocks_repeat_across_reload",
   "current_authority_and_historical_cost",
-  "explicit_close_rejects_late_post"
+  "explicit_close_rejects_late_post",
+  "correction_ack_original_and_current",
+  "atomic_replacement_linked",
+  "reroute_replaces_code_and_keeps_zero",
+  "receiving_branch_privacy_and_single_payment",
+  "current_scope_loss_clears_both_selectors"
 ]

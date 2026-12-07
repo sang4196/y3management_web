@@ -81,6 +81,103 @@ let stage='start',browser;
  await p.getByText('미처리 요청을 종료했습니다.',{exact:true}).waitFor();
  checks.explicit_close_rejects_late_post=(await api(base+'/records',late)).status===410&&
   (await list()).length===1&&await p.locator('#requests button').count()===0;
+ stage='correction-edit-recovery';
+ const destC=await branch('AP-C');
+ const newT=await api('/admin/trainers',{operation_id:await id(),home_branch_id:a,name:'가상 수신 대상',
+  phone:'가상',rate_percent:0,fixed_amount_won:'0',base_salary_won:'0',base_salary_start_month:'2020-01'});
+ if(newT.status!==201)throw Error();
+ const receiver=newT.body.trainer.id;
+ const issue=await api('/admin/accounts',{login_id:'performance.receiver',branch_id:a});
+ if(issue.status!==201)throw Error();
+ const baContext=await browser.newContext({ignoreHTTPSErrors:false,viewport:{width:390,height:844}});
+ const ba=await baContext.newPage();await ba.goto(issue.body.setup_link);await ba.locator('#password').fill(cfg.branchPassword);
+ const complete=ba.waitForResponse(r=>r.url().endsWith('/auth/credentials/complete'));
+ await ba.locator('#submit').click();if((await complete).status()!==204)throw Error();
+ async function home(page,trainerId){await page.goto(cfg.origin+'/additional-performances');
+  const select=page.locator('#trainer');await page.waitForFunction(()=>!document.querySelector('#trainer').disabled);
+  await select.selectOption(trainerId);await page.waitForFunction(()=>!document.querySelector('#trainer').disabled);}
+ await home(p,t);
+ async function loadDetail(page,ident,button){
+  const response=page.waitForResponse(r=>r.request().method()==='GET'&&
+   new URL(r.url()).pathname.endsWith('/management/'+ident));
+  await button.click();if((await response).status()!==200)throw Error();
+  await page.waitForFunction(id=>!document.querySelector('#trainer').disabled&&
+   !document.querySelector('#performance-detail').hidden&&
+   document.querySelector('#selected-record').textContent.includes(id),ident);
+ }
+ const open=(page,ident)=>loadDetail(page,ident,page.locator('button[data-manage="'+ident+'"]'));
+ const apply=page=>page.locator('#apply-action').click();
+ async function done(page,label){await page.getByText(label,{exact:true}).waitFor();}
+ async function firstAck(page){return page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/actions'));}
+ await open(p,op);await p.locator('#new-description').fill('가상 정정 내용');
+ await p.locator('#new-amount').fill('30123');await p.locator('#action-reason').fill('가상 정정 사유');
+ let edits=0;const sent=req=>{if(req.method()==='POST'&&req.url().endsWith('/actions'))edits++;};
+ p.on('request',sent);
+ await p.route('**/actions',async route=>{const response=await route.fetch();if(response.status()!==200)throw Error();
+  await route.abort('failed');},{times:1});
+ await apply(p);await p.locator('#requests button').first().waitFor();
+ await home(p,t);await open(p,op);await p.locator('#new-description').fill('가상 정정 내용');
+ await p.locator('#new-amount').fill('30123');await p.locator('#action-reason').fill('가상 정정 사유');
+ const held=await p.locator('#apply-action').isDisabled();
+ await p.getByRole('button',{name:'결과 조회'}).click();await done(p,'내용·금액 수정 처리 완료.');
+ await open(p,op);
+ checks.correction_ack_original_and_current=held&&edits===1&&(await p.locator('#original-record').innerText()).includes(won)&&
+  (await p.locator('#selected-record').innerText()).includes('30123원')&&
+  (await p.locator('#events').innerText()).includes('가상 정정 사유');
+ p.off('request',sent);
+ stage='atomic-replacement';
+ await p.locator('#kind').selectOption('replace');await p.locator('#new-trainer').selectOption(t);
+ await p.locator('#action-reason').fill('가상 구간 정정');await apply(p);
+ await p.locator('#action-confirm').waitFor();await p.locator('#action-interval').selectOption({index:2});
+ const swapping=firstAck(p);await apply(p);const swapped=await (await swapping).json();
+ await done(p,'취소와 재등록 처리 완료.');const newId=swapped.receipt.operation_id;
+ await open(p,op);
+ checks.atomic_replacement_linked=(await p.locator('#replacement-status').innerText()).includes('연결 재등록 완료')&&
+  (await p.locator('#linked-records').innerText()).includes(newId)&&(await list()).length===1;
+ await loadDetail(p,newId,p.locator('#linked-records button'));
+ stage='handoff-redirect';
+ await p.locator('#kind').selectOption('offer');await p.locator('#destination').selectOption(destC);
+ await p.locator('#action-reason').fill('가상 대상 오류');
+ const offering=firstAck(p);await apply(p);const offerId=(await (await offering).json()).receipt.operation_id;
+ await p.getByText('재등록 대기입니다. 인계번호 '+offerId,{exact:true}).waitFor();
+ await open(p,newId);if(await p.locator('#handoff-id').inputValue()!==offerId)throw Error();
+ await p.locator('#kind').selectOption('redirect');await p.locator('#destination').selectOption(a);
+ await p.locator('#action-reason').fill('가상 수신 지점 정정');
+ const redirecting=firstAck(p);await apply(p);const ticket=(await (await redirecting).json()).receipt.operation_id;
+ await p.getByText('수신 지점을 변경했습니다. 이전 번호는 종료되었습니다. 새 인계번호 '+ticket,{exact:true}).waitFor();
+ await open(p,newId);
+ checks.reroute_replaces_code_and_keeps_zero=await p.locator('#handoff-id').inputValue()===ticket&&ticket!==offerId&&
+  (await p.locator('#events').innerText()).includes('가상 수신 지점 정정')&&(await list()).length===0;
+ stage='receiving-branch';
+ await ba.goto(cfg.origin+'/login');await ba.locator('#identifier').fill('performance.receiver');
+ await ba.locator('#password').fill(cfg.branchPassword);await ba.locator('#password-form button').click();
+ await ba.locator('#performance-link').click();
+ const button=ba.locator('button[data-offer="'+ticket+'"]');await button.waitFor();
+ const protectedInbox=!(await ba.locator('main').innerText()).includes('가상 정정 내용')&&
+  !(await ba.locator('main').innerText()).includes('30123')&&
+  await ba.locator('#trainer option[value="'+t+'"]').count()===0;
+ await button.click();await ba.locator('#new-trainer').selectOption(receiver);
+ const blank=await ba.locator('#new-amount').inputValue()==='';
+ await ba.locator('#new-amount').fill('23000');await ba.locator('#new-description').fill('가상 올바른 대상 보상');
+ await apply(ba);await ba.locator('#action-confirm').waitFor();
+ await ba.locator('#action-interval').selectOption({index:1});
+ const claiming=firstAck(ba);await apply(ba);const claimed=(await (await claiming).json()).receipt.operation_id;
+ await done(ba,'수신한 실적 재등록 처리 완료.');await open(ba,claimed);
+ checks.receiving_branch_privacy_and_single_payment=protectedInbox&&blank&&await button.count()===0&&
+  await ba.locator('#linked-records button').count()===0&&(await ba.locator('#selected-record').innerText()).includes('23000원')&&
+  (await api('/admin/additional-performances/trainers/'+receiver+'/records?month='+day.slice(0,7)+'-01')).body.length===1;
+ stage='scope-loss-clears-selectors';
+ const priorHome=await api('/admin/trainers/'+receiver);
+ if((await api('/admin/trainers/'+receiver+'/home',{operation_id:await id(),
+   expected_trainer_version:priorHome.body.version,destination_home_branch_id:b})).status!==200)throw Error();
+ const denied=ba.waitForResponse(r=>new URL(r.url()).pathname.endsWith('/management/'+claimed));
+ await ba.locator('button[data-manage="'+claimed+'"]').click();if((await denied).status()!==404)throw Error();
+ await ba.waitForFunction(()=>!document.querySelector('#trainer').disabled&&
+   document.querySelector('#trainer').options.length===0);
+ checks.current_scope_loss_clears_both_selectors=await ba.locator('#new-trainer option').count()===0&&
+   await ba.locator('#destination option').count()===0&&await ba.locator('#performance-detail').isHidden()&&
+   !(await ba.locator('main').innerText()).includes('23000원');
+ await baContext.close();
  for(const key of read('required-checks.json'))if(checks[key]!==true)throw Error();
  fs.writeFileSync(path.join(root,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));
 }catch{console.error('WORKFORCE_BROWSER_FAILED stage='+stage);

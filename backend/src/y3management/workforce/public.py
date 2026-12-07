@@ -160,6 +160,122 @@ class PerformanceReceipt:
     recorded_at: datetime
 
 
+@dataclass(frozen=True, repr=False)
+class PerformanceAction:
+    operation_id: UUID
+    kind: Literal["edit", "cancel", "replace", "offer", "claim", "redirect"]
+    source_id: UUID | None = None
+    expected_version: int | None = None
+    reason: str | None = None
+    description: str | None = None
+    amount_won: str | None = None
+    occurred_on: date | None = None
+    replacement_trainer: UUID | None = None
+    destination: UUID | None = None
+    offer_id: UUID | None = None
+    choice: str | None = None
+
+
+@dataclass(frozen=True, repr=False)
+class PerformanceState:
+    record: PerformanceReceipt
+    version: int
+    kind: str
+    source_version: int
+    changed_at: datetime
+
+
+@dataclass(frozen=True)
+class ActionReceipt:
+    operation_id: UUID
+    kind: str
+
+
+@dataclass(frozen=True)
+class PerformanceOffer:
+    id: UUID
+    destination: UUID
+
+
+@dataclass(frozen=True)
+class OfferSource:
+    id: UUID
+    source: UUID
+    trainer: UUID
+    destination: UUID
+    created_at: datetime
+    kind: str
+
+
+@dataclass(frozen=True)
+class PerformanceLink:
+    trainer: UUID
+    record: UUID
+
+
+@dataclass(frozen=True, repr=False)
+class PerformanceEvent:
+    version: int | None
+    kind: str
+    before_description: str
+    before_won: str
+    after_description: str | None
+    after_won: str | None
+    reason: str
+    destination: UUID | None
+    prior_destination: UUID | None
+    actor: UUID
+    recorded_at: datetime
+
+
+@dataclass(frozen=True, repr=False)
+class PerformanceDetail:
+    state: PerformanceState
+    original: PerformanceReceipt
+    events: tuple[PerformanceEvent, ...]
+    linked: tuple[PerformanceLink, ...]
+    replacement_status: str | None
+    open_offer: PerformanceOffer | None
+
+
+class CorrectionPort(Protocol):
+    def canonical(self, cmd: PerformanceAction) -> PerformanceAction: ...
+    def digest(self, cmd: PerformanceAction, trainer: UUID) -> bytes: ...
+    def state(self, org: UUID, trainer: UUID, record: UUID) -> PerformanceState: ...
+    def original(self, org: UUID, trainer: UUID, record: UUID) -> PerformanceReceipt: ...
+    def month(
+        self, org: UUID, trainer: UUID, month: date, offset: int, limit: int
+    ) -> tuple[PerformanceState, ...]: ...
+    def events(
+        self, org: UUID, source: UUID, offset: int, limit: int
+    ) -> tuple[PerformanceEvent, ...]: ...
+    def links(
+        self, org: UUID, record: UUID
+    ) -> tuple[str | None, tuple[PerformanceLink, ...], PerformanceOffer | None]: ...
+    def offers(
+        self, org: UUID, branch: UUID | None, offset: int, limit: int
+    ) -> tuple[PerformanceOffer, ...]: ...
+    def offer(
+        self, org: UUID, ident: UUID, *, dest: UUID | None = None, source: UUID | None = None
+    ) -> OfferSource: ...
+    def receipt(
+        self, caller: Caller, trainer: UUID, op: UUID, digest: bytes | None = None
+    ) -> ActionReceipt | None: ...
+    def closed(self, caller: Caller, trainer: UUID, op: UUID) -> bool: ...
+    def close(self, caller: Caller, trainer: UUID, op: UUID) -> bool: ...
+    def append(
+        self,
+        caller: Caller,
+        fact: TrainerIdentityFact,
+        cmd: PerformanceAction,
+        source: UUID,
+        source_trainer: UUID,
+        at: datetime,
+        digest: bytes,
+        prior: OfferSource | None,
+    ) -> ActionReceipt: ...
+
+
 class PerformancePort(Protocol):
     def canonical(self, cmd: PerformanceCommand) -> PerformanceCommand: ...
     def digest(self, cmd: PerformanceCommand, trainer: UUID) -> bytes: ...
@@ -178,6 +294,7 @@ class PerformancePort(Protocol):
         history: tuple[HomeEvidence, ...],
         names: dict[UUID, str],
         now: datetime,
+        binding: bytes = b"",
     ) -> PerformanceInterval | PerformanceChoiceRequired: ...
     def receipt(
         self, caller: Caller, trainer: UUID, op: UUID, digest: bytes | None = None

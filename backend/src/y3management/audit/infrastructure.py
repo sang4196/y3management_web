@@ -31,6 +31,7 @@ from y3management.audit.public import (
     PassIssued,
     PassStateChanged,
     PasswordEmergencyEvent,
+    PerformanceCorrected,
     PerformanceSaved,
     ProductEvent,
     RecordedTraining,
@@ -66,6 +67,14 @@ class Audit:
             {"o": org, "b": branch},
         )
         return tuple(BranchOperatingEvent(*row) for row in rows)
+
+    def append_performance_correction(self, event: PerformanceCorrected) -> None:
+        self.s.execute(
+            text("""INSERT INTO audit_performance_correction_events
+           (organization_id,id,actor_id,recorded_at)
+           VALUES(:organization_id,:id,:actor_id,:recorded_at)"""),
+            asdict(event),
+        )
 
     def append_performance(self, event: PerformanceSaved) -> None:
         self.s.execute(

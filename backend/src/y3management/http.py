@@ -48,6 +48,7 @@ from y3management.workforce.public import (
     BaseCommand,
     BaseQuery,
     CompensationRequest,
+    PerformanceAction,
     PerformanceChoiceRequired,
     PerformanceCommand,
     RegisterTrainer,
@@ -117,6 +118,26 @@ class PerformanceInput(Input):
         if not isinstance(value, str) or len(value) != 10 or value[4:5] != "-" or value[7:8] != "-":
             raise ValueError("invalid_request")
         return value
+
+
+class PerformanceActionInput(Input):
+    operation_id: UUID
+    kind: Literal["edit", "cancel", "offer", "redirect", "replace", "claim"]
+    source_id: UUID | None = None
+    expected_version: int | None = Field(default=None, strict=True, ge=0, lt=2**63 - 1)
+    reason: str | None = Field(default=None, strict=True, repr=False)
+    description: str | None = Field(default=None, strict=True, repr=False)
+    amount_won: str | None = Field(default=None, strict=True, repr=False)
+    occurred_on: date | None = None
+    replacement_trainer: UUID | None = None
+    destination: UUID | None = None
+    offer_id: UUID | None = None
+    choice: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", repr=False)
+
+    @field_validator("occurred_on", mode="before")
+    @classmethod
+    def exact_day(cls, value: object) -> str | None:
+        return None if value is None else PerformanceInput.exact_day(value)
 
 
 class SupportPayInput(Input):
@@ -1959,6 +1980,107 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
                 read(request), operation, expected_actor=expected_actor
             )
         )
+
+    @router.get("/admin/additional-performances/destinations")
+    def correction_destinations(request: Request, expected_actor: ExpectedOperatorActor) -> object:
+        workforce_query(request, set())
+        return [
+            {"id": r.id, "name": r.name}
+            for r in service(request).correction_destinations(
+                read(request), expected_actor=expected_actor
+            )
+        ]
+
+    @router.get("/admin/additional-performances/offers")
+    def correction_offers(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        offset: PageOffset = 0,
+        limit: PageLimit = 25,
+    ) -> object:
+        workforce_query(request, {"limit", "offset"})
+        return [
+            asdict(r)
+            for r in service(request).correction_offers(
+                read(request), offset, limit, expected_actor=expected_actor
+            )
+        ]
+
+    @router.get("/admin/additional-performances/trainers/{trainer}/management")
+    def correction_month(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        month: date,
+        offset: PageOffset = 0,
+        limit: PageLimit = 25,
+    ) -> object:
+        workforce_query(request, {"month", "limit", "offset"})
+        return [
+            asdict(r)
+            for r in service(request).correction_month(
+                read(request), trainer, month, offset, limit, expected_actor=expected_actor
+            )
+        ]
+
+    @router.get("/admin/additional-performances/trainers/{trainer}/management/{record}")
+    def correction_details(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        record: UUID,
+        offset: PageOffset = 0,
+        limit: PageLimit = 25,
+    ) -> object:
+        workforce_query(request, {"limit", "offset"})
+        return asdict(
+            service(request).correction_detail(
+                read(request), trainer, record, offset, limit, expected_actor=expected_actor
+            )
+        )
+
+    @router.post("/admin/additional-performances/trainers/{trainer}/actions")
+    def correct_performance(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        body: PerformanceActionInput,
+    ) -> object:
+        workforce_query(request, set())
+        result = service(request).correct_performance(
+            *write(request),
+            trainer,
+            PerformanceAction(**body.model_dump()),
+            expected_actor=expected_actor,
+        )
+        if isinstance(result, PerformanceChoiceRequired):
+            return {
+                "status": "home_choice_required",
+                "options": [asdict(r) for r in result.options],
+            }
+        return {"status": "recorded", "receipt": asdict(result)}
+
+    @router.get("/admin/additional-performances/trainers/{trainer}/actions/{operation}")
+    def correction_receipt(
+        request: Request, expected_actor: ExpectedOperatorActor, trainer: UUID, operation: UUID
+    ) -> object:
+        workforce_query(request, set())
+        result = service(request).correction_operation(
+            read(request), trainer, operation, expected_actor=expected_actor
+        )
+        assert result is not None
+        return asdict(result)
+
+    @router.post("/admin/additional-performances/trainers/{trainer}/actions/{operation}/close")
+    def close_correction(
+        request: Request, expected_actor: ExpectedOperatorActor, trainer: UUID, operation: UUID
+    ) -> object:
+        workforce_query(request, set())
+        auth, nonce = write(request)
+        result = service(request).correction_operation(
+            auth, trainer, operation, expected_actor=expected_actor, close=True, nonce=nonce
+        )
+        return {"status": "recorded", "receipt": asdict(result)} if result else {"status": "closed"}
 
     @router.get("/admin/additional-performances/trainers/{trainer}/records")
     def performance_month(

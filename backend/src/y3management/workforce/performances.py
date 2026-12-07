@@ -158,6 +158,7 @@ class Performances:
         history: tuple[HomeEvidence, ...],
         names: dict[UUID, str],
         now: datetime,
+        binding: bytes = b"",
     ) -> PerformanceInterval | PerformanceChoiceRequired:
         today = now.astimezone(SEOUL).date()
         if cmd.occurred_on > today:
@@ -209,7 +210,8 @@ class Performances:
                 str(cmd.operation_id),
                 self.digest(replace(cmd, choice=None), trainer).hex(),
                 sources,
-            ],
+            ]
+            + ([binding.hex()] if binding else []),
             separators=(",", ":"),
         ).encode()
         options = []
@@ -345,8 +347,8 @@ class Performances:
         rows = self.s.execute(
             text("""SELECT id,trainer_id,occurred_on,month,description,
            amount_won::text AS won,cost_branch,cost_branch_name,recorded_at
-           FROM workforce_additional_performances
-           WHERE organization_id=:org AND trainer_id=:t AND month=:m
+           FROM workforce_performance_states
+           WHERE organization_id=:org AND trainer_id=:t AND month=:m AND kind IN ('original','edit')
            ORDER BY occurred_on DESC,recorded_at DESC,id LIMIT :n OFFSET :off"""),
             {"org": org, "t": trainer, "m": month, "n": limit, "off": offset},
         )
