@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.exc import DBAPIError, IntegrityError, SQLAlchemyError
 
 from y3management.audit.infrastructure import Audit
 from y3management.audit.public import AuditPort
@@ -111,11 +111,14 @@ class UnitOfWork:
         self,
         *,
         commit_denial: bool = False,
+        consistent_read: bool = False,
         commit_observer: Callable[[CommitPhase], None] | None = None,
     ) -> Iterator[Work]:
         # The whole context is created, used and closed by one synchronous worker.
         try:
             with self.database.session() as session:
+                if consistent_read:
+                    session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
                 iam = IAM(
                     session,
                     self._passwords,
@@ -174,5 +177,8 @@ class UnitOfWork:
                     commit_observer("confirmed")
         except IntegrityError:
             raise Rejected(409, "conflict") from None
-        except SQLAlchemyError:
+        except SQLAlchemyError as error:
+            if consistent_read and isinstance(error, DBAPIError):
+                if getattr(error.orig, "sqlstate", None) == "40001":
+                    raise Rejected(409, "settlement_changed") from None
             raise Rejected(503, "unavailable") from None

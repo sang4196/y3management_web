@@ -578,7 +578,40 @@ class TrainingRecord:
     fixed_amount_won: str
 
 
+@dataclass(frozen=True, repr=False)
+class RateEvidence:
+    issued_price_won: str
+    issued_sessions: str
+    rate_percent: int
+
+
+@dataclass(frozen=True, repr=False)
+class FixedEvidence:
+    fixed_won: str
+
+
+@dataclass(frozen=True, repr=False)
+class OrdinaryPayment:
+    session_id: UUID
+    slot_start: datetime
+    payment_type: Literal["RATE", "FIXED_AMOUNT"]
+    basis: RateEvidence | FixedEvidence
+    paid_won: str
+
+
+@dataclass(frozen=True, repr=False)
+class PaymentPage:
+    count: int
+    won: str
+    pending_support: int
+    membership_digest: str
+    items: tuple[OrdinaryPayment, ...]
+
+
 class RecordingPort(Protocol):
+    def monthly_payments(
+        self, org: UUID, trainer: UUID, month: date, offset: int, limit: int
+    ) -> PaymentPage | None: ...
     def has_effective_training(self, org: UUID, trainer: UUID, month: date) -> bool: ...
     def prior_training(
         self, org: UUID, trainer: UUID, member: UUID, branch: UUID, slot: datetime

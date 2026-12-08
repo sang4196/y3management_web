@@ -141,7 +141,9 @@ from y3management.settlement.public import (
     MonthlyBase,
     MonthlyBaseCommand,
     MonthlyBaseEvent,
+    MonthlyReview,
     can_specify_monthly_base,
+    monthly_review,
 )
 from y3management.uow import UnitOfWork, Work
 from y3management.workforce.public import (
@@ -2046,6 +2048,41 @@ class Service:
             state = self._monthly_base(w, a.caller, fact, month)
             w.roles.confirm_actor(actor, self_change=False)
             return state
+
+    def settlement_components(
+        self,
+        auth: str | None,
+        t: UUID,
+        m: str,
+        offset: int,
+        limit: int,
+        snapshot: str | None,
+        *,
+        expected_actor: UUID,
+    ) -> MonthlyReview:
+        month = parse_month(m)
+        if offset < 0 or not 1 <= limit <= 100 or (offset and not snapshot):
+            raise Rejected(422, "invalid_request")
+        with self.uow.open(consistent_read=True) as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            fact = self._trainer_scope(w, a.caller, t)
+            org = a.caller.organization_id
+            if w.settlement.month_status(org, t, month) == "FINALIZED":
+                review = MonthlyReview(t, month, "finalized_snapshot_unavailable")
+            else:
+                payments = w.recordings.monthly_payments(org, t, month, offset, limit)
+                if payments is None:
+                    review = MonthlyReview(t, month, "history_unavailable")
+                else:
+                    base = self._monthly_base(w, a.caller, fact, month)
+                    review = monthly_review(
+                        base, payments, w.corrections.monthly_amounts(org, t, month)
+                    )
+            w.roles.confirm_actor(actor, self_change=False)
+            if snapshot is not None and snapshot != review.snapshot:
+                raise Rejected(409, "settlement_changed")
+            return review
 
     def monthly_base_events(
         self, auth: str | None, t: UUID, m: str, offset: int, limit: int, *, expected_actor: UUID

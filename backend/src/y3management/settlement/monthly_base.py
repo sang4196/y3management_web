@@ -59,6 +59,16 @@ class MonthlyBases:
     def __init__(self, session: Session) -> None:
         self.s = session
 
+    def month_status(self, org: UUID, trainer: UUID, month: date) -> str:
+        return str(
+            self.s.scalar(
+                text("""SELECT status FROM settlement_months
+            WHERE organization_id=:o AND trainer_id=:t AND month=:m FOR SHARE"""),
+                {"o": org, "t": trainer, "m": month},
+            )
+            or "UNFINALIZED"
+        )
+
     def monthly_base(
         self,
         org: UUID,
@@ -70,14 +80,7 @@ class MonthlyBases:
         clock: datetime,
     ) -> MonthlyBase:
         args = {"org": org, "t": trainer, "m": month}
-        status = (
-            self.s.scalar(
-                text("""SELECT status FROM settlement_months
-          WHERE organization_id=:org AND trainer_id=:t AND month=:m FOR SHARE"""),
-                args,
-            )
-            or "UNFINALIZED"
-        )
+        status = self.month_status(org, trainer, month)
         row = self.s.execute(
             text("""SELECT revision,manual_after::text AS won FROM settlement_monthly_base_versions
           WHERE organization_id=:org AND trainer_id=:t AND month=:m

@@ -43,6 +43,7 @@ from y3management.pt_operations.public import (
     TrainingOrderRequired,
 )
 from y3management.settlement.public import MonthlyBaseCommand
+from y3management.settlement_ui import SETTLEMENT_PAGE, SETTLEMENT_SCRIPT
 from y3management.support_pay_ui import SUPPORT_PAY_PAGE, SUPPORT_PAY_SCRIPT
 from y3management.training_cancellation_ui import CANCELLATION_PAGE, CANCELLATION_SCRIPT
 from y3management.use_cases import Service
@@ -572,6 +573,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
                 "/api/v1/admin/training-cancellations/",
                 "/api/v1/admin/support-pay/",
                 "/api/v1/admin/monthly-base/",
+                "/api/v1/admin/settlement-components/",
                 "/api/v1/admin/additional-performances/",
                 "/api/v1/admin/member-operations",
                 "/api/v1/admin/member-home-operations",
@@ -1993,6 +1995,29 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             )
         )
 
+    @router.get("/admin/settlement-components/trainers/{trainer}/{month}")
+    def settlement_components(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        month: str,
+        offset: PageOffset = 0,
+        limit: PageLimit = 25,
+        snapshot: Annotated[str | None, Query(pattern=r"^[0-9a-f]{64}$")] = None,
+    ) -> object:
+        workforce_query(request, {"offset", "limit", "snapshot"})
+        return asdict(
+            service(request).settlement_components(
+                read(request),
+                trainer,
+                month,
+                offset,
+                limit,
+                snapshot,
+                expected_actor=expected_actor,
+            )
+        )
+
     @router.get("/admin/monthly-base/trainers/{trainer}/{month}")
     def monthly_base(
         request: Request, expected_actor: ExpectedOperatorActor, trainer: UUID, month: str
@@ -2233,6 +2258,7 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             {"status": "registered", "receipt": asdict(result)} if result else {"status": "closed"}
         )
 
+    @router.get("/admin/settlement-components/trainers")
     @router.get("/admin/monthly-base/trainers")
     @router.get("/admin/additional-performances/trainers")
     @router.get("/admin/support-pay/trainers")
@@ -2714,6 +2740,17 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
 <button disabled>설정</button></form><p id="result" role="status"></p><a href="/login">로그인</a>
 <script src="/trainer-account.js"></script></html>"""
 
+    @app.get("/settlement-components", response_class=HTMLResponse)
+    def settlement_components_page(request: Request) -> str:
+        caller = service(request).me(read(request))
+        if not (caller.master or caller.branch_id):
+            raise Rejected(403, "forbidden")
+        return SETTLEMENT_PAGE
+
+    @app.get("/settlement-components.js")
+    def settlement_components_script() -> Response:
+        return Response(SETTLEMENT_SCRIPT, media_type="application/javascript")
+
     @app.get("/monthly-base", response_class=HTMLResponse)
     def monthly_base_page(request: Request) -> str:
         caller = service(request).me(read(request))
@@ -2792,6 +2829,7 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
         if caller.master or caller.branch_id:
             link += (
                 '<a id="pass-management-link" href="/pass-management">이용권 만료·횟수 관리</a>'
+                '<a id="settlement-link" href="/settlement-components">월 정산 구성 조회</a>'
                 '<a id="monthly-base-link" href="/monthly-base">월별 기본급</a>'
                 '<a id="performance-link" href="/additional-performances">추가실적 등록</a>'
                 '<a id="support-pay-link" href="/support-pay">지원 수업 보상</a>'
@@ -2959,6 +2997,7 @@ if(identity.roles.some(r=>r.role==='ADMIN'||r.role==='OPERATOR')){
 document.getElementById('support-pay-link')?.remove();
 document.getElementById('performance-link')?.remove();
 document.getElementById('monthly-base-link')?.remove();
+document.getElementById('settlement-link')?.remove();
 document.getElementById('training-cancellations-link')?.remove();
 document.getElementById('pass-management-link')?.remove();
 if(identity.roles.some(r=>r.role==='ADMIN')){
@@ -2973,7 +3012,9 @@ if(identity.roles.some(r=>r.role==='ADMIN')){
  perf.href='/additional-performances';
  perf.textContent='추가실적 등록';out.after(perf);
  const salary=document.createElement('a');salary.id='monthly-base-link';salary.href='/monthly-base';
- salary.textContent='월별 기본급';out.after(salary);}
+ salary.textContent='월별 기본급';out.after(salary);
+ const review=document.createElement('a');review.id='settlement-link';
+ review.href='/settlement-components';review.textContent='월 정산 구성 조회';out.after(review);}
 const old=document.getElementById('lifecycle-link');if(old)old.remove();
 if(identity.capabilities.includes('accounts:manage')){
  document.getElementById('products-link')?.remove();
@@ -4767,6 +4808,7 @@ fieldset{min-width:0}
 
 
 MEMBER_STYLE += (
+    "#settlement-review h2,#settlement-review summary{overflow-wrap:anywhere}\n"
     "\n#support-list button { display:block; white-space:normal; max-width:100%;"
     " overflow-wrap:anywhere; margin:4px 0; }\n"
     "#support-selection,#support-message { overflow-wrap:anywhere; }\n"

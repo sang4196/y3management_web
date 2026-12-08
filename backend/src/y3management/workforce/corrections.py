@@ -4,6 +4,7 @@ import json
 import unicodedata
 from dataclasses import asdict, replace
 from datetime import date, datetime
+from decimal import Decimal, localcontext
 from hashlib import sha256
 from typing import Any
 from uuid import UUID
@@ -16,6 +17,7 @@ from y3management.iam.public import Caller
 from y3management.workforce.performances import SEOUL
 from y3management.workforce.public import (
     ActionReceipt,
+    AdditionalAmounts,
     OfferSource,
     PerformanceAction,
     PerformanceEvent,
@@ -66,6 +68,25 @@ _STATE = (
 class Corrections:
     def __init__(self, session: Session) -> None:
         self.s = session
+
+    def monthly_amounts(self, org: UUID, trainer: UUID, month: date) -> AdditionalAmounts:
+        # NUMERIC permits 131072 integer digits per entry. Two SUMs over 32-digit
+        # limbs fit even at PostgreSQL's bigint row-count limit; the total may not.
+        rows = self.s.execute(
+            text("""SELECT source_kind,count(*) AS n,
+          sum(div(amount_won,1e32::numeric))::text AS high,
+          sum(mod(amount_won,1e32::numeric))::text AS low
+          FROM workforce_effective_additional_performances
+          WHERE organization_id=:o AND trainer_id=:t AND month=:m GROUP BY source_kind"""),
+            {"o": org, "t": trainer, "m": month},
+        )
+        groups = {"SUPPORT": (0, "0"), "OTHER": (0, "0")}
+        for row in rows:
+            with localcontext() as context:
+                context.prec = max(len(row.high) + 32, len(row.low)) + 1
+                amount = Decimal(row.high).scaleb(32) + Decimal(row.low)
+            groups[row.source_kind] = (row.n, format(amount, "f"))
+        return AdditionalAmounts(*groups["SUPPORT"], *groups["OTHER"])
 
     def has_effective_performance(self, org: UUID, trainer: UUID, month: date) -> bool:
         return bool(

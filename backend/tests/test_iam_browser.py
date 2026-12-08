@@ -57,11 +57,19 @@ def run_browser(
     pass_assignment: bool = False,
     individual_support: bool = False,
     additional_performance: bool = False,
+    settlement_review: dict[str, str] | None = None,
     branch_name: bool = False,
     branch_contact: bool = False,
     trainer: bool = False,
     trainer_roles: bool = False,
 ) -> None:
+    short_profile = (
+        "settlement-review"
+        if settlement_review is not None
+        else "additional-performance"
+        if additional_performance
+        else None
+    )
     root = tmp_path / "https-browser"
     root.mkdir(mode=0o700)
     if management:
@@ -182,13 +190,15 @@ def run_browser(
         "masterPassword": password,
         "branchPassword": "브라우저 가상 암호 " + secrets.token_urlsafe(24),
     }
+    if settlement_review is not None:
+        inputs.update(settlement_review)
     (root / "input.json").write_text(json.dumps(inputs))
     (root / "input.json").chmod(0o600)
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/additional-performance.cjs"
-            if additional_performance
+            f"browser/{short_profile}.cjs"
+            if short_profile
             else "browser/branch-contact.cjs"
             if branch_contact
             else "browser/branch-name.cjs"
@@ -234,8 +244,8 @@ def run_browser(
     shutil.copy(
         Path(__file__).parent
         / (
-            "browser/additional-performance-checks.json"
-            if additional_performance
+            f"browser/{short_profile}-checks.json"
+            if short_profile
             else "browser/branch-contact-checks.json"
             if branch_contact
             else "browser/branch-name-checks.json"
@@ -482,7 +492,7 @@ def run_browser(
         if (
             branch_contact
             or branch_name
-            or additional_performance
+            or short_profile
             or individual_support
             or pass_assignment
             or pass_adjustment
@@ -505,8 +515,8 @@ def run_browser(
             _qa_write(
                 qa_root()
                 / (
-                    "latest-additional-performance-failure.json"
-                    if additional_performance
+                    f"latest-{short_profile}-failure.json"
+                    if short_profile
                     else "latest-branch-contact-failure.json"
                     if branch_contact
                     else "latest-branch-name-failure.json"
@@ -572,8 +582,8 @@ def run_browser(
             "browser": version if re.fullmatch(r"\d+(\.\d+){1,3}", version) else "unknown",
             "scope": "actual trusted HTTPS browser",
             "mode": (
-                "additional-performance"
-                if additional_performance
+                short_profile
+                if short_profile
                 else "branch-contact"
                 if branch_contact
                 else "branch-name"
@@ -609,8 +619,8 @@ def run_browser(
             "run_id": root.parents[2].name,
         }
         evidence = (
-            "latest-additional-performance-browser.json"
-            if additional_performance
+            f"latest-{short_profile}-browser.json"
+            if short_profile
             else "latest-branch-contact-browser.json"
             if branch_contact
             else "latest-branch-name-browser.json"

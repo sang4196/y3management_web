@@ -964,6 +964,8 @@ W1/W2 후속: Trainer 과거 Home 오류로 바뀌는 기존 PT 분류는 BR-OPS
 <a id="br-pay-016"></a>
 ## BR-PAY-016 — 월 정산 구성과 보존
 
+관리자 지정 Trainer·월 조회의 입력 완료분 소계, 미입력 지원 수업 건수, 미확정 계산 합계와 일반 PT 건별 지급 근거 공개는 [월 정산 구성 A1/B1](product-decisions.md#review-20261208-monthly-composition)을 따른다.
+
 Status: APPROVED
 
 2026-10-11 사용자 확정(월 정산을 처음 확정할 권한 질문의 1번 답변): 월 정산의 최초 확정은 Master Admin에게 Organization 전체 Trainer, Branch Admin에게 확정 처리 시점 대상 Trainer의 현재 Home Branch가 자신의 관리 Branch인 경우 허용한다. 관리 범위 안 본인 건도 포함하며 별도 Master 승인 없이 직접 확정한다. 관리자 권한이 없는 Operator·Trainer는 최초 확정할 수 없다. Backend에서 현재 Actor 권한·관리 Scope와 대상 Trainer의 현재 Home Branch를 검증하며, 과거 Home Branch·수업의 Performed Branch·직접 ID 요청·위조 Branch Context만으로 권한을 부여하지 않는다. 해당 Trainer·월에 금액 미입력 지원 수업이 남으면 기존 규칙대로 최초 확정을 차단하고, 사유를 기록해 명시적으로 확정한 지원 수업 0원은 미입력으로 취급하지 않는다. 모든 보상 입력 완료만으로 정산을 자동 확정하지 않는다. 기본급 한 번 가산·유효한 일반 지급과 추가실적 합산·과거 확정본 보존은 유지한다. 이번 결정은 최초 확정의 역할·관리 범위·별도 Master 승인 없음에 한정하며, 상세 정산 공개(MB-006)·지점 비용 귀속(MB-010)·나머지 확정 조건과 마감/정정 절차(BR-009)는 OPEN을 유지한다.

@@ -13,7 +13,11 @@ from sqlalchemy.orm import Session
 
 from y3management.contracts import HistoryFact, Rejected
 from y3management.pt_operations.public import (
+    FixedEvidence,
+    OrdinaryPayment,
+    PaymentPage,
     PriorTraining,
+    RateEvidence,
     RecordingPass,
     TrainingReceipt,
     TrainingRecord,
@@ -32,6 +36,63 @@ class Recordings:
 
     def __init__(self, session: Session) -> None:
         self.s = session
+
+    def monthly_payments(
+        self, org: UUID, trainer: UUID, month: date, offset: int, limit: int
+    ) -> PaymentPage | None:
+        # Only the type actually used for this payment crosses the PT boundary.
+        shared = """ FROM pt_effective_sessions s
+          LEFT JOIN pt_session_payments p
+            ON (p.organization_id,p.session_id)=(s.organization_id,s.id)
+          LEFT JOIN pt_passes b ON (b.organization_id,b.id)=(s.organization_id,s.pass_id)
+          WHERE s.organization_id=:o AND s.trainer_id=:t AND s.month=:m AND NOT s.support_pending"""
+        args = {"o": org, "t": trainer, "m": month, "offset": offset, "limit": limit}
+        totals = self.s.execute(
+            text(
+                """SELECT count(*) AS n,coalesce(sum(p.amount_won),0)::text AS won,
+          count(*) FILTER(WHERE p.session_id IS NULL OR b.id IS NULL
+            OR b.payment_type<>p.payment_type
+            OR p.amount_won<>CASE p.payment_type WHEN 'FIXED_AMOUNT' THEN s.fixed_amount_won
+              ELSE 1000*div(b.price_won*s.rate_percent+b.purchased_sessions::numeric*100000-1,
+                            b.purchased_sessions::numeric*100000) END) AS missing,
+          encode(sha256(convert_to(coalesce(string_agg(s.id::text,',' ORDER BY s.id),''),'UTF8')),
+            'hex') AS fingerprint"""
+                + shared
+            ),
+            args,
+        ).one()
+        if totals.missing:
+            return None
+        pending = self.s.execute(
+            text("""SELECT count(*) FROM pt_pending_support_sessions
+          WHERE organization_id=:o AND trainer_id=:t AND month=:m"""),
+            args,
+        ).scalar_one()
+        rows = self.s.execute(
+            text(
+                """SELECT s.id,s.slot_start,p.payment_type,p.amount_won::text AS won,
+          CASE WHEN p.payment_type='RATE' THEN b.price_won::text END AS price,
+          CASE WHEN p.payment_type='RATE' THEN b.purchased_sessions::text END AS sessions,
+          CASE WHEN p.payment_type='RATE' THEN s.rate_percent END AS rate,
+          CASE WHEN p.payment_type='FIXED_AMOUNT' THEN s.fixed_amount_won::text END AS fixed"""
+                + shared
+                + " ORDER BY s.slot_start DESC,s.id LIMIT :limit OFFSET :offset"
+            ),
+            args,
+        )
+        items = tuple(
+            OrdinaryPayment(
+                r.id,
+                r.slot_start.astimezone(ZoneInfo("Asia/Seoul")),
+                r.payment_type,
+                RateEvidence(r.price, r.sessions, r.rate)
+                if r.payment_type == "RATE"
+                else FixedEvidence(r.fixed),
+                r.won,
+            )
+            for r in rows
+        )
+        return PaymentPage(totals.n, totals.won, pending, totals.fingerprint, items)
 
     def operation_closed(self, org: UUID, actor: UUID, trainer: UUID, operation: UUID) -> bool:
         return bool(

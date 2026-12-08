@@ -238,7 +238,16 @@ class PerformanceDetail:
     open_offer: PerformanceOffer | None
 
 
+@dataclass(frozen=True, repr=False)
+class AdditionalAmounts:
+    support_count: int
+    support_won: str
+    other_count: int
+    other_won: str
+
+
 class CorrectionPort(Protocol):
+    def monthly_amounts(self, org: UUID, trainer: UUID, month: date) -> AdditionalAmounts: ...
     def has_effective_performance(self, org: UUID, trainer: UUID, month: date) -> bool: ...
     def canonical(self, cmd: PerformanceAction) -> PerformanceAction: ...
     def digest(self, cmd: PerformanceAction, trainer: UUID) -> bytes: ...

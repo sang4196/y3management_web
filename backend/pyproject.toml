@@ -62,7 +62,7 @@ include_external_packages = true
 name = "Foundation dependency direction"
 type = "layers"
 containers = ["y3management"]
-layers = ["main", "application", "cli", "operating", "http", "training_cancellation_ui", "support_pay_ui", "performance_ui", "monthly_base_ui", "use_cases", "uow", "pt_recording", "settlement", "membership", "pt_operations", "workforce", "organization", "iam", "audit", "runtime", "ownership", "database", "config", "contracts"]
+layers = ["main", "application", "cli", "operating", "http", "training_cancellation_ui", "support_pay_ui", "performance_ui", "monthly_base_ui", "settlement_ui", "use_cases", "uow", "pt_recording", "settlement", "membership", "pt_operations", "workforce", "organization", "iam", "audit", "runtime", "ownership", "database", "config", "contracts"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

@@ -1,12 +1,17 @@
 """Settlement month lock and the monthly base component consumed by settlement."""
 
-from dataclasses import dataclass
+import json
+from dataclasses import asdict, dataclass
 from datetime import date, datetime
+from decimal import Decimal, localcontext
+from hashlib import sha256
 from typing import Literal, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from y3management.iam.public import Caller
+from y3management.pt_operations.public import OrdinaryPayment, PaymentPage
+from y3management.workforce.public import AdditionalAmounts
 
 # Describes this component only. Target selection and other blockers are separate.
 type BaseInput = Literal[
@@ -45,6 +50,77 @@ class MonthlyBase:
 
 
 @dataclass(frozen=True, repr=False)
+class MonthComponents:
+    base_won: str | None
+    base_source: str
+    base_input: BaseInput
+    ordinary_count: int
+    ordinary_won: str
+    pending_support_count: int
+    additional: AdditionalAmounts
+    known_subtotal_won: str | None
+    calculated_total_won: str | None
+
+
+@dataclass(frozen=True, repr=False)
+class MonthlyReview:
+    trainer_id: UUID
+    month: date
+    status: Literal["unfinalized", "finalized_snapshot_unavailable", "history_unavailable"]
+    components: MonthComponents | None = None
+    ordinary_items: tuple[OrdinaryPayment, ...] = ()
+    snapshot: str | None = None
+
+
+def monthly_review(
+    base: MonthlyBase, payments: PaymentPage, additional: AdditionalAmounts
+) -> MonthlyReview:
+    # Each SQL projection already summed all rows in its own module. Four nonnegative
+    # integer amounts need at most one extra digit beyond the longest operand.
+    known = None
+    if (
+        base.applied_won is not None
+        or payments.count
+        or additional.support_count
+        or additional.other_count
+    ):
+        parts = [payments.won, additional.support_won, additional.other_won]
+        if base.applied_won is not None:
+            parts.append(base.applied_won)
+        with localcontext() as ctx:
+            ctx.prec = max(map(len, parts)) + 1
+            known = format(sum(map(Decimal, parts)), "f")
+    total = known if base.base_input == "provided" and not payments.pending_support else None
+    components = MonthComponents(
+        base.applied_won,
+        base.applied_source,
+        base.base_input,
+        payments.count,
+        payments.won,
+        payments.pending_support,
+        additional,
+        known,
+        total,
+    )
+    snapshot = sha256(
+        json.dumps(
+            [
+                str(base.trainer_id),
+                str(base.month),
+                base.revision,
+                base.basis,
+                payments.membership_digest,
+                asdict(components),
+            ],
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+    return MonthlyReview(
+        base.trainer_id, base.month, "unfinalized", components, payments.items, snapshot
+    )
+
+
+@dataclass(frozen=True, repr=False)
 class MonthlyBaseCommand:
     operation_id: UUID
     kind: Literal["set", "edit", "release"]
@@ -74,6 +150,7 @@ class MonthlyBaseEvent:
 
 
 class SettlementPort(Protocol):
+    def month_status(self, org: UUID, trainer: UUID, month: date) -> str: ...
     def require_unfinalized_month(self, org: UUID, trainer: UUID, month: date) -> None: ...
     def lock_unfinalized_month(self, org: UUID, trainer: UUID, month: date) -> None: ...
     def monthly_base(
