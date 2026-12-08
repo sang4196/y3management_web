@@ -67,6 +67,15 @@ class Corrections:
     def __init__(self, session: Session) -> None:
         self.s = session
 
+    def has_effective_performance(self, org: UUID, trainer: UUID, month: date) -> bool:
+        return bool(
+            self.s.scalar(
+                text("""SELECT EXISTS(SELECT FROM workforce_effective_additional_performances
+            WHERE organization_id=:o AND trainer_id=:t AND month=:m)"""),
+                {"o": org, "t": trainer, "m": month},
+            )
+        )
+
     def canonical(self, cmd: PerformanceAction) -> PerformanceAction:
         kind = cmd.kind
         if (

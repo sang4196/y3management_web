@@ -430,7 +430,7 @@ def test_downgrade_waits_for_actual_state_writer_and_preserves_history(
             with t.base.db.session() as reader:
                 assert (
                     reader.execute(text("SELECT version_num FROM alembic_version")).scalar_one()
-                    == "0037_performance_corrections"
+                    == "0038_monthly_base_salary"
                 )
                 assert (
                     reader.execute(text("SELECT active FROM workforce_trainers")).scalar_one()

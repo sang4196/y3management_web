@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import datetime
+from datetime import date, datetime
 from itertools import pairwise
 from typing import Literal
 from uuid import UUID
@@ -21,6 +21,15 @@ from y3management.pt_operations.public import (
 
 
 class Recordings:
+    def has_effective_training(self, org: UUID, trainer: UUID, month: date) -> bool:
+        return bool(
+            self.s.scalar(
+                text("""SELECT EXISTS(SELECT FROM pt_effective_sessions
+           WHERE organization_id=:o AND trainer_id=:t AND month=:m)"""),
+                {"o": org, "t": trainer, "m": month},
+            )
+        )
+
     def __init__(self, session: Session) -> None:
         self.s = session
 

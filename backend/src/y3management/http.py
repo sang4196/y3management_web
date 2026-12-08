@@ -27,6 +27,7 @@ from y3management.iam.public import (
     TrainerRoleRequest,
 )
 from y3management.membership.public import MemberCommand, MemberValues
+from y3management.monthly_base_ui import MONTHLY_BASE_PAGE, MONTHLY_BASE_SCRIPT
 from y3management.organization.public import BRANCH_CONTACT_MAX_LENGTH, BRANCH_NAME_MAX_LENGTH
 from y3management.performance_ui import PERFORMANCE_PAGE, PERFORMANCE_SCRIPT
 from y3management.pt_operations.public import (
@@ -41,6 +42,7 @@ from y3management.pt_operations.public import (
     TrainingCommand,
     TrainingOrderRequired,
 )
+from y3management.settlement.public import MonthlyBaseCommand
 from y3management.support_pay_ui import SUPPORT_PAY_PAGE, SUPPORT_PAY_SCRIPT
 from y3management.training_cancellation_ui import CANCELLATION_PAGE, CANCELLATION_SCRIPT
 from y3management.use_cases import Service
@@ -138,6 +140,15 @@ class PerformanceActionInput(Input):
     @classmethod
     def exact_day(cls, value: object) -> str | None:
         return None if value is None else PerformanceInput.exact_day(value)
+
+
+class MonthlyBaseInput(Input):
+    operation_id: UUID
+    kind: Literal["set", "edit", "release"]
+    expected_revision: int = Field(strict=True, ge=0, lt=2**63 - 1)
+    expected_basis: str = Field(pattern=r"^[0-9a-f]{64}$", strict=True)
+    reason: str = Field(strict=True, repr=False)
+    amount_won: str | None = Field(default=None, strict=True, repr=False)
 
 
 class SupportPayInput(Input):
@@ -560,6 +571,7 @@ def attach(app: FastAPI, settings: Settings) -> None:
                 "/api/v1/trainer/training",
                 "/api/v1/admin/training-cancellations/",
                 "/api/v1/admin/support-pay/",
+                "/api/v1/admin/monthly-base/",
                 "/api/v1/admin/additional-performances/",
                 "/api/v1/admin/member-operations",
                 "/api/v1/admin/member-home-operations",
@@ -1981,6 +1993,83 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             )
         )
 
+    @router.get("/admin/monthly-base/trainers/{trainer}/{month}")
+    def monthly_base(
+        request: Request, expected_actor: ExpectedOperatorActor, trainer: UUID, month: str
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).monthly_base(
+                read(request), trainer, month, expected_actor=expected_actor
+            )
+        )
+
+    @router.get("/admin/monthly-base/trainers/{trainer}/{month}/history")
+    def monthly_base_history(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        month: str,
+        offset: PageOffset = 0,
+        limit: PageLimit = 25,
+    ) -> object:
+        workforce_query(request, {"offset", "limit"})
+        return [
+            asdict(e)
+            for e in service(request).monthly_base_events(
+                read(request), trainer, month, offset, limit, expected_actor=expected_actor
+            )
+        ]
+
+    @router.post("/admin/monthly-base/trainers/{trainer}/{month}")
+    def monthly_base_change(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        month: str,
+        body: MonthlyBaseInput,
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).change_monthly_base(
+                *write(request),
+                trainer,
+                month,
+                MonthlyBaseCommand(**body.model_dump()),
+                expected_actor=expected_actor,
+            )
+        )
+
+    @router.get("/admin/monthly-base/trainers/{trainer}/{month}/operations/{operation}")
+    def monthly_base_receipt(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        month: str,
+        operation: UUID,
+    ) -> object:
+        workforce_query(request, set())
+        event = service(request).monthly_base_operation(
+            read(request), trainer, month, operation, expected_actor=expected_actor
+        )
+        assert event is not None
+        return asdict(event)
+
+    @router.post("/admin/monthly-base/trainers/{trainer}/{month}/operations/{operation}/close")
+    def monthly_base_close(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        month: str,
+        operation: UUID,
+    ) -> object:
+        workforce_query(request, set())
+        auth, nonce = write(request)
+        event = service(request).monthly_base_operation(
+            auth, trainer, month, operation, close=True, nonce=nonce, expected_actor=expected_actor
+        )
+        return {"status": "recorded", "receipt": asdict(event)} if event else {"status": "closed"}
+
     @router.get("/admin/additional-performances/destinations")
     def correction_destinations(request: Request, expected_actor: ExpectedOperatorActor) -> object:
         workforce_query(request, set())
@@ -2144,6 +2233,7 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
             {"status": "registered", "receipt": asdict(result)} if result else {"status": "closed"}
         )
 
+    @router.get("/admin/monthly-base/trainers")
     @router.get("/admin/additional-performances/trainers")
     @router.get("/admin/support-pay/trainers")
     def support_pay_trainers(
@@ -2624,6 +2714,17 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
 <button disabled>설정</button></form><p id="result" role="status"></p><a href="/login">로그인</a>
 <script src="/trainer-account.js"></script></html>"""
 
+    @app.get("/monthly-base", response_class=HTMLResponse)
+    def monthly_base_page(request: Request) -> str:
+        caller = service(request).me(read(request))
+        if not (caller.master or caller.branch_id):
+            raise Rejected(403, "forbidden")
+        return MONTHLY_BASE_PAGE
+
+    @app.get("/monthly-base.js")
+    def monthly_base_script() -> Response:
+        return Response(MONTHLY_BASE_SCRIPT, media_type="application/javascript")
+
     @app.get("/additional-performances", response_class=HTMLResponse)
     def performance_page(request: Request) -> str:
         caller = service(request).me(read(request))
@@ -2691,6 +2792,7 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
         if caller.master or caller.branch_id:
             link += (
                 '<a id="pass-management-link" href="/pass-management">이용권 만료·횟수 관리</a>'
+                '<a id="monthly-base-link" href="/monthly-base">월별 기본급</a>'
                 '<a id="performance-link" href="/additional-performances">추가실적 등록</a>'
                 '<a id="support-pay-link" href="/support-pay">지원 수업 보상</a>'
                 '<a id="training-cancellations-link" href="/training-cancellations">'
@@ -2856,6 +2958,7 @@ if(identity.roles.some(r=>r.role==='ADMIN'||r.role==='OPERATOR')){
  passes.textContent='이용권 발급';out.after(passes);}
 document.getElementById('support-pay-link')?.remove();
 document.getElementById('performance-link')?.remove();
+document.getElementById('monthly-base-link')?.remove();
 document.getElementById('training-cancellations-link')?.remove();
 document.getElementById('pass-management-link')?.remove();
 if(identity.roles.some(r=>r.role==='ADMIN')){
@@ -2868,7 +2971,9 @@ if(identity.roles.some(r=>r.role==='ADMIN')){
  pay.textContent='지원 수업 보상';out.after(pay);
  const perf=document.createElement('a');perf.id='performance-link';
  perf.href='/additional-performances';
- perf.textContent='추가실적 등록';out.after(perf);}
+ perf.textContent='추가실적 등록';out.after(perf);
+ const salary=document.createElement('a');salary.id='monthly-base-link';salary.href='/monthly-base';
+ salary.textContent='월별 기본급';out.after(salary);}
 const old=document.getElementById('lifecycle-link');if(old)old.remove();
 if(identity.capabilities.includes('accounts:manage')){
  document.getElementById('products-link')?.remove();
@@ -3305,7 +3410,8 @@ open.type='button';
 open.textContent='일반 기본급 일정';
 
 open.dataset.baseOpen='';
-box.append(open);
+const monthly=document.createElement('a');monthly.href='/monthly-base?trainer='+t.id;
+monthly.textContent='월별 기본급';box.append(open,monthly);
 li.append(box);
 let opened=false;
 

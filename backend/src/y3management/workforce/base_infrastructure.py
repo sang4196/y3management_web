@@ -111,20 +111,25 @@ class BaseRepository:
             args,
         )
         items = tuple(BaseFact(r[0], ym(r[1]), str(r[2]), r[3], r[4]) for r in rows)
+        projection = self.projection(org, trainer, query.basis_month, anchor)
+        return BaseSnapshot(
+            trainer, fact.home_branch_id, fact.version, version, anchor, projection, items, total
+        ), fact
+
+    def projection(
+        self, org: UUID, trainer: UUID, basis_month: str, anchor: BaseFact
+    ) -> BaseFact | None:
         projected = self.s.execute(
             text("""SELECT id,start_month,planned_amount,revision,active
             FROM workforce_base_changes WHERE organization_id=:o AND trainer_id=:t
               AND active AND start_month<=:m ORDER BY start_month DESC LIMIT 1"""),
-            args,
+            {"o": org, "t": trainer, "m": month(basis_month)},
         ).first()
-        projection = (
+        return (
             BaseFact(projected[0], ym(projected[1]), str(projected[2]), projected[3], projected[4])
             if projected
-            else (anchor if anchor.start_month <= query.basis_month else None)
+            else (anchor if anchor.start_month <= basis_month else None)
         )
-        return BaseSnapshot(
-            trainer, fact.home_branch_id, fact.version, version, anchor, projection, items, total
-        ), fact
 
     def operation_target(self, org: UUID, operation: UUID) -> UUID | None:
         return self.s.execute(

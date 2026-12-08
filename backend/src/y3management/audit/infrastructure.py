@@ -24,6 +24,7 @@ from y3management.audit.public import (
     Event,
     InitialCompensationSet,
     MemberEvent,
+    MonthlyBaseChanged,
     OperatorAccountEvent,
     OperatorRoleEvent,
     PassAdjusted,
@@ -67,6 +68,14 @@ class Audit:
             {"o": org, "b": branch},
         )
         return tuple(BranchOperatingEvent(*row) for row in rows)
+
+    def append_monthly_base(self, event: MonthlyBaseChanged) -> None:
+        self.s.execute(
+            text("""INSERT INTO audit_monthly_base_events
+             (organization_id,id,actor_id,trainer_id,month,revision,recorded_at)
+             VALUES(:organization_id,:id,:actor_id,:trainer_id,:month,:revision,:recorded_at)"""),
+            asdict(event),
+        )
 
     def append_performance_correction(self, event: PerformanceCorrected) -> None:
         self.s.execute(

@@ -21,6 +21,7 @@ from y3management.audit.public import (
     Event,
     InitialCompensationSet,
     MemberEvent,
+    MonthlyBaseChanged,
     OperatorAccountEvent,
     OperatorRoleEvent,
     PassAdjusted,
@@ -41,6 +42,7 @@ from y3management.audit.public import (
     TrainerStateEvent,
 )
 from y3management.contracts import CommitPhase, HashAdmissionRejected, Rejected
+from y3management.contracts import month as parse_month
 from y3management.iam.public import (
     Account,
     AccountRoles,
@@ -133,6 +135,12 @@ from y3management.pt_recording import (
     separate_confirmation,
     session_payment,
     slot_start,
+)
+from y3management.settlement.public import (
+    GeneralBase,
+    MonthlyBase,
+    MonthlyBaseCommand,
+    MonthlyBaseEvent,
 )
 from y3management.uow import UnitOfWork, Work
 from y3management.workforce.public import (
@@ -2002,6 +2010,126 @@ class Service:
             w.workforce.confirm_compensation(a.caller, result)
             w.roles.confirm_actor(snapshot, self_change=False, touch=change is not None)
             return result
+
+    def _monthly_base(
+        self, w: Work, caller: Caller, fact: TrainerIdentityFact, month: date
+    ) -> MonthlyBase:
+        org, t = fact.organization_id, fact.trainer_id
+        basis = w.workforce.projected_base(caller, fact, month.isoformat()[:7])
+        general = (
+            GeneralBase(
+                basis.change_id,
+                basis.revision,
+                parse_month(basis.start_month),
+                basis.planned_amount_won,
+            )
+            if basis
+            else None
+        )
+        eligible = (
+            general is not None
+            or w.recordings.has_effective_training(org, t, month)
+            or (w.corrections.has_effective_performance(org, t, month))
+        )
+        return w.settlement.monthly_base(org, t, fact.home_branch_id, month, general, eligible)
+
+    def monthly_base(
+        self, auth: str | None, t: UUID, m: str, *, expected_actor: UUID
+    ) -> MonthlyBase:
+        month = parse_month(m)
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            fact = self._trainer_scope(w, a.caller, t)
+            state = self._monthly_base(w, a.caller, fact, month)
+            w.roles.confirm_actor(actor, self_change=False)
+            return state
+
+    def monthly_base_events(
+        self, auth: str | None, t: UUID, m: str, offset: int, limit: int, *, expected_actor: UUID
+    ) -> tuple[MonthlyBaseEvent, ...]:
+        month = parse_month(m)
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            self._trainer_scope(w, a.caller, t)
+            events = w.settlement.base_events(a.caller.organization_id, t, month, offset, limit)
+            w.roles.confirm_actor(actor, self_change=False)
+            return events
+
+    def monthly_base_operation(
+        self,
+        auth: str | None,
+        t: UUID,
+        m: str,
+        op: UUID,
+        *,
+        expected_actor: UUID,
+        close: bool = False,
+        nonce: str | None = None,
+    ) -> MonthlyBaseEvent | None:
+        month = parse_month(m)
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            if close:
+                w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            self._trainer_scope(w, a.caller, t)
+            event = w.settlement.base_receipt(a.caller, t, month, op)
+            changed = False
+            if event is None:
+                if close:
+                    changed = w.settlement.close_base(a.caller, t, month, op)
+                elif w.settlement.base_closed(a.caller, t, month, op):
+                    raise Rejected(410, "operation_closed")
+                else:
+                    raise Rejected(404, "not_found")
+            w.roles.confirm_actor(actor, self_change=False, touch=changed)
+            return event
+
+    def change_monthly_base(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        t: UUID,
+        m: str,
+        cmd: MonthlyBaseCommand,
+        *,
+        expected_actor: UUID,
+    ) -> MonthlyBaseEvent:
+        month = parse_month(m)
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            fact = self._trainer_scope(w, caller, t)
+            cmd = w.settlement.base_command(cmd)
+            digest = w.settlement.base_digest(t, month, cmd)
+            existing = w.settlement.base_receipt(caller, t, month, cmd.operation_id, digest)
+            if existing:
+                w.roles.confirm_actor(actor, self_change=False)
+                return existing
+            if w.settlement.base_closed(caller, t, month, cmd.operation_id):
+                raise Rejected(410, "operation_closed")
+            w.settlement.lock_unfinalized_month(caller.organization_id, t, month)
+            state = self._monthly_base(w, caller, fact, month)
+            event = w.settlement.change_monthly_base(
+                caller, fact.home_branch_id, state, cmd, digest, w.iam.now()
+            )
+            w.audit.append_monthly_base(
+                MonthlyBaseChanged(
+                    caller.organization_id,
+                    event.id,
+                    caller.account_id,
+                    t,
+                    month,
+                    event.revision,
+                    event.recorded_at,
+                )
+            )
+            w.roles.confirm_actor(actor, self_change=False, touch=True)
+            return event
 
     def base_schedule(
         self, auth: str | None, trainer: UUID, query: BaseQuery, *, expected_actor: UUID

@@ -179,7 +179,19 @@ class PerformanceCorrected:
     recorded_at: datetime
 
 
+@dataclass(frozen=True)
+class MonthlyBaseChanged:
+    organization_id: UUID
+    id: UUID
+    actor_id: UUID
+    trainer_id: UUID
+    month: date
+    revision: int
+    recorded_at: datetime
+
+
 class AuditPort(Protocol):
+    def append_monthly_base(self, event: MonthlyBaseChanged) -> None: ...
     def append_performance_correction(self, event: PerformanceCorrected) -> None: ...
     def append_performance(self, event: PerformanceSaved) -> None: ...
     def home_sources(

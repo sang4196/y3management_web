@@ -55,6 +55,16 @@ class BaseSchedules:
             ).encode()
         ).digest()
 
+    def projected_base(
+        self, caller: Caller, fact: TrainerIdentityFact, basis_month: str
+    ) -> BaseFact | None:
+        self._base_scope(caller, fact)
+        org, trainer = fact.organization_id, fact.trainer_id
+        self.base_repo.ledger(org, trainer)
+        return self.base_repo.projection(
+            org, trainer, basis_month, self.base_repo.anchor(org, trainer)
+        )
+
     def base_head(self, caller: Caller, trainer: UUID) -> BaseSnapshot:
         fact = self.base_repo.identity(caller.organization_id, trainer)
         self._base_scope(caller, fact)

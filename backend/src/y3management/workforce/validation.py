@@ -5,10 +5,11 @@ import json
 import re
 import unicodedata
 from dataclasses import replace
-from datetime import date
 from uuid import UUID
 
 from y3management.contracts import Rejected
+from y3management.contracts import exact_won as exact_won
+from y3management.contracts import month as month
 from y3management.workforce.public import RegisterTrainer
 
 
@@ -23,30 +24,10 @@ def label(value: str, limit: int) -> str:
     return value.strip()
 
 
-def exact_won(value: str) -> str:
-    # PostgreSQL NUMERIC accepts 131072 integer digits.
-    if (
-        not isinstance(value, str)
-        or len(value) > 131072
-        or re.fullmatch(r"(?:0|[1-9][0-9]*)", value) is None
-    ):
-        raise Rejected(422, "invalid_request")
-    return value
-
-
 def money(value: str) -> str:
     if not isinstance(value, str) or re.fullmatch(r"(?:0|[1-9][0-9]{0,1023})", value) is None:
         raise Rejected(422, "invalid_request")
     return value
-
-
-def month(value: str) -> date:
-    if not isinstance(value, str) or re.fullmatch(r"[0-9]{4}-(?:0[1-9]|1[0-2])", value) is None:
-        raise Rejected(422, "invalid_request")
-    try:
-        return date(int(value[:4]), int(value[5:]), 1)
-    except ValueError:
-        raise Rejected(422, "invalid_request") from None
 
 
 def normalize(c: RegisterTrainer) -> RegisterTrainer:

@@ -4,15 +4,12 @@ from datetime import date
 from uuid import UUID
 
 from sqlalchemy import text
-from sqlalchemy.orm import Session
 
 from y3management.contracts import Rejected
+from y3management.settlement.monthly_base import MonthlyBases
 
 
-class Settlement:
-    def __init__(self, session: Session) -> None:
-        self.s = session
-
+class Settlement(MonthlyBases):
     def require_unfinalized_month(self, org: UUID, trainer: UUID, month: date) -> None:
         status = self.s.scalar(
             text("""SELECT status FROM settlement_months WHERE organization_id=:o

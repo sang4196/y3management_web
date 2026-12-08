@@ -579,6 +579,7 @@ class TrainingRecord:
 
 
 class RecordingPort(Protocol):
+    def has_effective_training(self, org: UUID, trainer: UUID, month: date) -> bool: ...
     def prior_training(
         self, org: UUID, trainer: UUID, member: UUID, branch: UUID, slot: datetime
     ) -> PriorTraining | None: ...
