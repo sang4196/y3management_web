@@ -6,7 +6,8 @@ MONTHLY_BASE_PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8">
 <h1>월별 기본급</h1><form id="find"><label>트레이너 <select id="trainer" required></select></label>
 <label>적용 월 <input id="month" type="month" required></label><button>조회</button></form>
 <section id="current" hidden><h2>선택한 월</h2><p id="selected"></p><p id="general"></p>
-<p id="applied"></p><p id="manual"></p><form id="change"><label>처리 방법
+<p id="applied"></p><p id="manual"></p><p id="base-gate"></p>
+<form id="change"><label>처리 방법
 <select id="kind"></select></label><section id="pay-field"><label>월별 기본급 (원)
 <input id="amount" type="text" inputmode="numeric" pattern="0|[1-9][0-9]*"></label></section>
 <label>사유 <input id="reason" required></label><button id="submit">저장</button></form>
@@ -24,7 +25,7 @@ async function json(url,opt){const r=await fetch(url,opt),d=await r.json();
 function scope(u){const admin=u.roles.find(r=>r.role==='ADMIN');
  return admin&&JSON.stringify([u.account_id,u.organization_id,admin.scope,admin.branch_id]);}
 function clear(){state=null;offset=0;$('current').hidden=true;$('kind').replaceChildren();
- for(const id of ['selected','general','manual','applied','history','message'])
+ for(const id of ['selected','general','manual','applied','base-gate','history','message'])
   $(id).replaceChildren();
  $('more').hidden=true;$('amount').value='';$('reason').value='';}
 function invalidate(){clear();invalid=true;owner=null;waiting=[];$('trainer').replaceChildren();
@@ -79,7 +80,6 @@ async function run(fn){if(busy||invalid)return;busy=true;controls();
    try{await trainers();}catch{invalidate();}
   const msg={settlement_finalized:'확정된 월입니다. 정산 확정 해제 후 변경하세요.',
    monthly_base_changed:'월별 금액 또는 일반 일정이 변경되었습니다. 다시 조회하세요.',
-   general_base_missing:'복귀할 일반 일정이 없습니다.',
    settlement_basis_missing:'이 달은 정산 필요 근거를 확인할 수 없습니다.',
    invalid_request:e.status===413?
      '요청 크기를 초과했습니다.':'대상 월, 원 단위 금액과 사유를 확인하세요.'};
@@ -103,10 +103,17 @@ async function load(){clear();const t=$('trainer').value,m=$('month').value;if(!
  $('applied').textContent=r.applied_source==='finalized'?
   '확정 당시 적용액은 확정본에서 확인해야 합니다.':
   '월 적용 기본급 · '+won(r.applied_won)+' ('+
-  ({manual:'월별 지정',general:'일반 일정',missing:'적용 근거 없음'}[r.applied_source])+')';
+  ({manual:'월별 지정',general:'일반 일정',missing:'금액 미입력'}[r.applied_source])+')';
  const kinds=r.can_set?[r.manual_won===null?'set':'edit',...(r.can_release?['release']:[])]:[];
- if(!kinds.length&&r.status!=='FINALIZED')
-  $('message').textContent='이 달에 적용할 일반 일정이나 정산 필요 근거가 없습니다.';
+ let note='';
+ if(r.base_input==='input_required')
+  note='이 달을 정산하려면 기본급 입력이 필요합니다. 지급액이 없으면 0원과 사유를 입력하세요.';
+ if(r.base_input==='released_without_activity')
+  note='지정을 해제했고 현재 유효 실적이 없습니다. 이 달을 정산하려면 기본급을 입력하세요.';
+ if(r.base_input==='no_evidence')note=r.can_set?
+  '준비 근무 등으로 지급할 기본급이 있으면 이 미래 월의 금액과 사유를 지정하세요.':
+  '이 달에 적용할 일반 일정이나 정산 필요 근거가 없습니다.';
+ $('base-gate').textContent=note;
  for(const k of kinds)$('kind').add(new Option(label[k],k));$('change').hidden=!kinds.length;
  $('amount').value=r.manual_won??'';await history();}
 $('find').onsubmit=e=>{e.preventDefault();run(load);};

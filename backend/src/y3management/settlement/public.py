@@ -4,8 +4,20 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, Protocol
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from y3management.iam.public import Caller
+
+# Describes this component only. Target selection and other blockers are separate.
+type BaseInput = Literal[
+    "provided", "input_required", "released_without_activity", "no_evidence", "finalized"
+]
+
+
+def can_specify_monthly_base(component: BaseInput, month: date, clock: datetime) -> bool:
+    if component == "no_evidence":
+        return month > clock.astimezone(ZoneInfo("Asia/Seoul")).date().replace(day=1)
+    return component != "finalized"
 
 
 @dataclass(frozen=True, repr=False)
@@ -27,6 +39,7 @@ class MonthlyBase:
     applied_won: str | None
     applied_source: Literal["general", "manual", "missing", "finalized"]
     basis: str
+    base_input: BaseInput
     can_set: bool
     can_release: bool
 
@@ -70,7 +83,8 @@ class SettlementPort(Protocol):
         home: UUID,
         month: date,
         general: GeneralBase | None,
-        eligible: bool,
+        activity: bool,
+        clock: datetime,
     ) -> MonthlyBase: ...
     def base_command(self, cmd: MonthlyBaseCommand) -> MonthlyBaseCommand: ...
     def base_digest(self, trainer: UUID, month: date, cmd: MonthlyBaseCommand) -> bytes: ...

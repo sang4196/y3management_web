@@ -85,14 +85,15 @@ stage='monthly-entry';
 await box.locator('a[href^="/monthly-base?trainer="]').click();
 await p.waitForURL('**/monthly-base?*');
 const month='2090-06', monthlyURL='/api/v1/admin/monthly-base/trainers/'+id+'/'+month;
-async function selectedMonth(){
+async function selectedMonth(trainerId=id,selected=month){
  await p.waitForFunction(()=>!document.querySelector('#find button').disabled);
- await p.locator('#month').fill(month);
+ await p.locator('#trainer').selectOption(trainerId);
+ await p.locator('#month').fill(selected);
  await p.locator('#find button').click();
  await p.waitForFunction(({id,month})=>{
   const text=document.querySelector('#selected').textContent;
   return !document.querySelector('#find button').disabled&&text.includes(month)&&text.includes(id);
- },{id,month});
+ },{id:trainerId,month:selected});
 }
 await selectedMonth();
 checks.monthly_normal_entry=(await p.locator('#applied').textContent()).includes('7원 (일반 일정)');
@@ -148,6 +149,41 @@ await editNormal('49');await selectedMonth();
 checks.monthly_tracks_general_after_release=(await p.locator('#applied').textContent()).includes('49원 (일반 일정)')&&
  (await p.locator('#history li').first().textContent()).includes('0원 → 31원');
 checks.monthly_mobile=await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+
+stage='monthly-preparation';
+const prepared=await api('/admin/trainers',{operation_id:await p.evaluate(()=>crypto.randomUUID()),
+ name:'준비근무 가상트레이너',phone:'example',home_branch_id:branch.body.id,
+ rate_percent:0,fixed_amount_won:'0',base_salary_won:'700',base_salary_start_month:'2099-01'});
+if(prepared.status!==201)throw Error();
+const pt=prepared.body.trainer.id,pm='2090-02',ps='/admin/monthly-base/trainers/'+pt+'/';
+await p.goto(cfg.origin+'/account');await p.locator('#monthly-base-link').click();
+await selectedMonth(pt,pm);
+const future=(await p.locator('#base-gate').textContent()).includes('준비 근무');
+await p.locator('#amount').fill('120');await p.locator('#reason').fill('가상 준비 근무');
+await p.locator('#submit').click();
+await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('지정 완료'));
+checks.preparation_without_activity=future&&
+ (await p.locator('#applied').textContent()).includes('120원 (월별 지정)')&&
+ (await api(ps+pm)).body.base_input==='provided';
+await p.locator('#kind').selectOption('release');
+const missingReason=await p.locator('#submit').isDisabled();
+await p.locator('#reason').fill('가상 지급액 재확인');await p.locator('#submit').click();
+await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('해제 완료'));
+checks.release_no_general_requires_input=missingReason&&
+ (await p.locator('#base-gate').textContent()).includes('현재 유효 실적이 없습니다')&&
+ (await api(ps+pm)).body.base_input==='released_without_activity'&&
+ (await p.locator('#applied').textContent()).includes('미지정')&&
+ (await p.locator('#history li').first().textContent()).includes('120원 → 미지정');
+await p.locator('#amount').fill('0');await p.locator('#reason').fill('가상 무지급 확인');
+await p.locator('#submit').click();
+await p.waitForFunction(()=>document.querySelector('#message').textContent.includes('지정 완료'));
+checks.reentered_zero_satisfies_base=(await p.locator('#base-gate').textContent())===''&&
+ (await p.locator('#applied').textContent()).includes('0원 (월별 지정)')&&
+ (await api(ps+pm)).body.base_input==='provided';
+await selectedMonth(pt,'2011-12');
+checks.unseen_past_no_eligibility=await p.locator('#change').isHidden()&&
+ (await p.locator('#base-gate').textContent()).includes('정산 필요 근거가 없습니다')&&
+ (await api(ps+'2090-03')).body.manual_won===null;
 if(Object.keys(checks).length!==required.length||!required.every(k=>checks[k]===true))throw Error();
 fs.writeFileSync(path.join(R,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));
 }catch(error){stage=(stage+'-'+(['Error','TypeError','TimeoutError'].includes(error.name)?error.name.toLowerCase():'error')).slice(0,64);

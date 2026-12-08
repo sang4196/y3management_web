@@ -15,10 +15,12 @@ from sqlalchemy.orm import Session
 from y3management.contracts import Rejected, exact_won
 from y3management.iam.public import Caller
 from y3management.settlement.public import (
+    BaseInput,
     GeneralBase,
     MonthlyBase,
     MonthlyBaseCommand,
     MonthlyBaseEvent,
+    can_specify_monthly_base,
 )
 
 SEOUL = ZoneInfo("Asia/Seoul")
@@ -64,7 +66,8 @@ class MonthlyBases:
         home: UUID,
         month: date,
         general: GeneralBase | None,
-        eligible: bool,
+        activity: bool,
+        clock: datetime,
     ) -> MonthlyBase:
         args = {"org": org, "t": trainer, "m": month}
         status = (
@@ -90,14 +93,21 @@ class MonthlyBases:
             ).encode()
         ).hexdigest()
         source: Literal["general", "manual", "missing", "finalized"]
+        component: BaseInput
         if status == "FINALIZED":
-            source, applied = "finalized", None
+            source, applied, component = "finalized", None, "finalized"
         elif manual is not None:
-            source, applied = "manual", manual
+            source, applied, component = "manual", manual, "provided"
         elif general:
-            source, applied = "general", general.amount_won
+            source, applied, component = "general", general.amount_won, "provided"
         else:
             source, applied = "missing", None
+            if activity:
+                component = "input_required"
+            elif revision:
+                component = "released_without_activity"
+            else:
+                component = "no_evidence"
         return MonthlyBase(
             trainer,
             month,
@@ -108,8 +118,9 @@ class MonthlyBases:
             applied,
             source,
             basis,
-            status != "FINALIZED" and (general is not None or eligible or manual is not None),
-            status != "FINALIZED" and manual is not None and general is not None,
+            component,
+            can_specify_monthly_base(component, month, clock),
+            status != "FINALIZED" and manual is not None,
         )
 
     def base_command(self, cmd: MonthlyBaseCommand) -> MonthlyBaseCommand:
@@ -225,8 +236,6 @@ class MonthlyBases:
             raise Rejected(409, "monthly_base_changed")
         if cmd.kind == "set" and not state.can_set:
             raise Rejected(409, "settlement_basis_missing")
-        if cmd.kind == "release" and not state.can_release:
-            raise Rejected(409, "general_base_missing")
         if cmd.kind == "edit" and cmd.amount_won == state.manual_won:
             raise Rejected(409, "monthly_base_unchanged")
         if state.revision:

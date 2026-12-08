@@ -141,6 +141,7 @@ from y3management.settlement.public import (
     MonthlyBase,
     MonthlyBaseCommand,
     MonthlyBaseEvent,
+    can_specify_monthly_base,
 )
 from y3management.uow import UnitOfWork, Work
 from y3management.workforce.public import (
@@ -2026,12 +2027,13 @@ class Service:
             if basis
             else None
         )
-        eligible = (
-            general is not None
-            or w.recordings.has_effective_training(org, t, month)
-            or (w.corrections.has_effective_performance(org, t, month))
+        activity = general is None and (
+            w.recordings.has_effective_training(org, t, month)
+            or w.corrections.has_effective_performance(org, t, month)
         )
-        return w.settlement.monthly_base(org, t, fact.home_branch_id, month, general, eligible)
+        return w.settlement.monthly_base(
+            org, t, fact.home_branch_id, month, general, activity, w.iam.now()
+        )
 
     def monthly_base(
         self, auth: str | None, t: UUID, m: str, *, expected_actor: UUID
@@ -2128,7 +2130,9 @@ class Service:
                     event.recorded_at,
                 )
             )
-            w.roles.confirm_actor(actor, self_change=False, touch=True)
+            clock = w.roles.confirm_actor(actor, self_change=False, touch=True)
+            if cmd.kind == "set" and not can_specify_monthly_base(state.base_input, month, clock):
+                raise Rejected(409, "settlement_basis_missing")
             return event
 
     def base_schedule(

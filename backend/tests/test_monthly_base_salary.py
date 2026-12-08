@@ -5,6 +5,7 @@ import json
 import random
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -32,6 +33,7 @@ from y3management.audit.public import MonthlyBaseChanged
 from y3management.config import Settings
 from y3management.contracts import Rejected
 from y3management.database import Database
+from y3management.iam.infrastructure import IAM
 
 pytestmark = pytest.mark.postgres
 BASE = "/api/v1/admin/monthly-base/trainers/"
@@ -289,3 +291,101 @@ with TestClient(create_app(load_settings()),base_url=ORIGIN) as c:
     migrate(settings, "downgrade", revision)
     assert projected(db) == before and full_shape(db) == shape
     migrate(settings, "upgrade", "head")
+
+
+def test_release_active_month_without_general_and_explicit_zero(trainer: TrainerScene) -> None:
+    t, c = trainer, trainer.base.client
+    source = initial(t)
+    m = source["occurred_on"][:7]
+    assert read(c, t.trainer, m)["base_input"] == "input_required"
+    assigned = command(c, t.trainer, m, "set", "65")
+    assert write(c, t.trainer, m, assigned).status_code == 200
+    release = command(c, t.trainer, m, "release")
+    before = projected(t.base.db)
+    assert write(c, t.trainer, m, {**release, "reason": " "}).status_code == 422
+    assert projected(t.base.db) == before
+    receipt = write(c, t.trainer, m, release)
+    assert receipt.status_code == 200 and receipt.json()["applied_before"] == "65"
+    assert receipt.json()["applied_after"] is None and receipt.json()["reason"] == release["reason"]
+    state = read(c, t.trainer, m)
+    assert state["base_input"] == "input_required" and state["applied_won"] is None
+    assert state["can_set"] and not state["can_release"]
+    assert write(c, t.trainer, m, release).json() == receipt.json()
+    zero = write(c, t.trainer, m, command(c, t.trainer, m, "set", "0"))
+    assert zero.status_code == 200 and zero.json()["applied_after"] == "0"
+    assert read(c, t.trainer, m)["base_input"] == "provided"
+    with t.base.db.session() as db:
+        assert (
+            db.scalar(
+                text("SELECT amount_won::text FROM workforce_effective_additional_performances")
+            )
+            == "25000"
+        )
+
+
+def test_future_preparation_remains_payable_after_year_boundary_and_release(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s, c = scene, scene.client
+    t = register(s, "9999-12")
+    untouched = register(s, "9999-12")
+    m = "2090-01"
+    clock = datetime(2089, 12, 31, 14, 59, 59, 999999, tzinfo=UTC)
+    # A real authenticated session spanning the Seoul New Year. Requests use a controlled
+    # DB clock; grants, audit, locks, revisions and all business endpoints are unchanged.
+    actor = headers(c)["X-Y3-Expected-Actor"]
+    with s.db.engine.begin() as connection:
+        connection.execute(
+            text("""WITH shifted AS (UPDATE iam_security_states
+            SET expires_at=TIMESTAMPTZ '2089-12-31 16:00:00+00'
+            WHERE id IN (SELECT id FROM iam_sessions WHERE account_id=:a) RETURNING id,expires_at)
+          UPDATE iam_sessions s SET expires_at=shifted.expires_at,
+            created_at=shifted.expires_at-interval '8 hours',
+            last_activity=TIMESTAMPTZ '2089-12-31 14:59:00+00'
+          FROM shifted WHERE s.id=shifted.id"""),
+            {"a": actor},
+        )
+    monkeypatch.setattr(IAM, "now", lambda _self: clock)
+    state = read(c, t, m)
+    assert (
+        state["base_input"] == "no_evidence" and state["applied_won"] is None and state["can_set"]
+    )
+    saved = write(c, t, m, command(c, t, m, "set", "90"))
+    assert saved.status_code == 200 and read(c, t, m)["base_input"] == "provided"
+    stale = command(c, untouched, m, "set", "40")
+    append = Audit.append_monthly_base
+
+    def roll(a: Audit, e: MonthlyBaseChanged) -> None:
+        nonlocal clock
+        append(a, e)
+        clock += timedelta(microseconds=1)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Audit, "append_monthly_base", roll)
+        assert write(c, untouched, m, stale).json() == {"detail": "settlement_basis_missing"}
+    assert read(c, t, m)["applied_won"] == "90"
+    assert (
+        read(c, untouched, m)["base_input"] == "no_evidence"
+        and not read(c, untouched, m)["can_set"]
+    )
+    assert write(c, untouched, m, stale).status_code == 409
+    assert write(c, t, m, command(c, t, m, "edit", "75")).status_code == 200
+    assert write(c, t, m, command(c, t, m, "release")).json()["applied_after"] is None
+    state = read(c, t, m)
+    assert (
+        state["base_input"] == "released_without_activity"
+        and state["can_set"]
+        and state["applied_won"] is None
+    )
+    assert write(c, t, m, command(c, t, m, "set", "0")).json()["applied_after"] == "0"
+    assert (
+        read(c, t, m)["base_input"] == "provided"
+        and read(c, t, "2090-02")["base_input"] == "no_evidence"
+    )
+    with s.db.session() as db:
+        assert db.scalar(text("SELECT count(*) FROM settlement_months")) == 1
+        assert db.scalar(text("SELECT count(*) FROM audit_monthly_base_events")) == 4
+        assert db.scalar(text("SELECT count(*) FROM pt_sessions")) == 0
+        assert (
+            db.scalar(text("SELECT count(*) FROM workforce_effective_additional_performances")) == 0
+        )
