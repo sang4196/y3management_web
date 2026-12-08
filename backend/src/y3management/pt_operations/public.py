@@ -608,7 +608,27 @@ class PaymentPage:
     items: tuple[OrdinaryPayment, ...]
 
 
+@dataclass(frozen=True, repr=False)
+class ClosingTraining:
+    session_id: UUID
+    slot_start: datetime
+    begin: datetime
+    end: datetime
+    home: UUID
+    performed: UUID
+    support: bool
+    recorded_at: datetime
+    timing_digest: str
+    pass_id: UUID
+    product_id: UUID
+    product_version: int
+    compensation_version: int
+
+
 class RecordingPort(Protocol):
+    def closing_training(
+        self, org: UUID, trainer: UUID, month: date
+    ) -> tuple[ClosingTraining, ...]: ...
     def monthly_payments(
         self, org: UUID, trainer: UUID, month: date, offset: int, limit: int
     ) -> PaymentPage | None: ...

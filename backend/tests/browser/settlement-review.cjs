@@ -59,6 +59,36 @@ let stage='start';
  stage='cancelled';if(await command('/admin/training-cancellations/sessions/'+cfg.support,{reason:'가상 취소'})!==200)throw Error();
  await show();checks.cancelled_removed=(await p.locator('#total').innerText())==='미확정 계산 합계 · 2,800,000원'&&
   (await p.locator('#lines').innerText()).includes('입력 0건 · 0원 · 미입력 0건');
+ stage='closing';await p.locator('#trainer').selectOption(cfg.close_trainer);
+ await p.locator('#month').fill(cfg.close_month);await find.click();
+ const open=p.locator('#open-closing'),accept=p.locator('#accept-close'),seal=p.locator('#confirm-close');
+ await open.click();await p.locator('#closing-items li').first().waitFor();
+ checks.closing_whole_cost_and_explicit=(await p.locator('#closing-items').innerText()).includes('비용 지점 가상 지점 ('+cfg.cost_home+')')&&
+  (await p.locator('#closing-amount').innerText()).includes('110,000원')&&await seal.isDisabled();
+ // Add a manual override equal to the general salary. Review must force a second acknowledgement.
+ const basePath='/admin/monthly-base/trainers/'+cfg.close_trainer+'/'+cfg.close_month;
+ const state=await p.evaluate(async path=>{const u=await(await fetch('/api/v1/auth/me')).json();
+ return (await fetch('/api/v1'+path,{headers:{'X-Y3-Expected-Actor':u.account_id}})).json();},basePath);
+ if(await command(basePath,{kind:'set',expected_revision:state.revision,expected_basis:state.basis,
+      amount_won:'110000',reason:'가상 같은 금액 지정'})!==200)throw Error();
+ await accept.check();await seal.click();
+ await p.waitForFunction(()=>document.querySelector('#closing-status').textContent.includes('다시 확인'));
+ checks.stale_cost_reapproval=await seal.isDisabled()&&(await p.locator('#closing-items').innerText()).includes('월별 지정')&&
+   await p.locator('#payments').isHidden()&&!(await p.locator('#lines').textContent())&&
+   !(await p.locator('#subtotal').textContent())&&!(await p.locator('#total').textContent());
+ stage='close-ack';let op;
+ const url='**/settlement-components/trainers/'+cfg.close_trainer+'/'+cfg.close_month+'/closing';
+ await p.route(url,async route=>{if(route.request().method()!=='POST')return route.continue();
+   op=route.request().postDataJSON().operation_id;const r=await route.fetch();if(r.status()!==200)throw Error();
+   await route.abort('failed');},{times:1});
+ await accept.check();await seal.click();
+ await p.waitForFunction(()=>document.querySelector('#closing-status').textContent.includes('아직 확인'));
+ await p.reload();await p.waitForFunction(()=>document.querySelector('#closing-title').textContent.includes('확정본'));
+ checks.unknown_recovered_original=(await p.locator('#closing-status').innerText()).includes(op)&&
+   (await p.locator('#closing-amount').innerText()).includes('110,000원')&&await seal.isHidden();
+ await find.click();await open.click();await p.locator('#closing-items li').first().waitFor();
+ checks.original_from_normal_entry=(await p.locator('#closing-title').innerText()).includes('확정본')&&
+   (await p.locator('#closing-status').innerText()).includes(op)&&await accept.isHidden();
  for(const k of required)if(checks[k]!==true)throw Error();
  fs.writeFileSync(path.join(R,'browser-results.json'),JSON.stringify({checks,browser:browser.version()}));
 }catch{console.error('WORKFORCE_BROWSER_FAILED stage='+stage);console.error('WORKFORCE_DIAGNOSTIC='+JSON.stringify(checks));process.exitCode=1;}

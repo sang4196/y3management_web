@@ -19,6 +19,15 @@ def prepare_revision_guard(connection: Connection, target: str) -> None:
     context = MigrationContext.configure(connection)
     if context.get_current_revision() == target:
         return
+    if context.get_current_revision() == "0039_initial_monthly_settlement":
+        scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+        script = scripts.get_revision("0039_initial_monthly_settlement")
+        assert script is not None
+        with Operations.context(context):
+            script.module.downgrade()
+        context.stamp(scripts, "0038_monthly_base_salary")
+    if context.get_current_revision() == target:
+        return
     if context.get_current_revision() == "0038_monthly_base_salary":
         scripts = ScriptDirectory.from_config(Config("alembic.ini"))
         script = scripts.get_revision("0038_monthly_base_salary")

@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from y3management.contracts import HistoryFact, Rejected
 from y3management.pt_operations.public import (
+    ClosingTraining,
     FixedEvidence,
     OrdinaryPayment,
     PaymentPage,
@@ -36,6 +37,20 @@ class Recordings:
 
     def __init__(self, session: Session) -> None:
         self.s = session
+
+    def closing_training(
+        self, org: UUID, trainer: UUID, month: date
+    ) -> tuple[ClosingTraining, ...]:
+        rows = self.s.execute(
+            text("""SELECT s.id,s.slot_start,s.start_from,s.start_before,
+          s.trainer_home,s.performed_branch,s.support_pending,s.recorded_at,
+          encode(s.timing_digest,'hex'),s.pass_id,p.product_id,p.product_version,s.compensation_version
+          FROM pt_effective_sessions s JOIN pt_passes p
+            ON (p.organization_id,p.id)=(s.organization_id,s.pass_id)
+          WHERE s.organization_id=:o AND s.trainer_id=:t AND s.month=:m ORDER BY s.id"""),
+            {"o": org, "t": trainer, "m": month},
+        )
+        return tuple(ClosingTraining(*r) for r in rows)
 
     def monthly_payments(
         self, org: UUID, trainer: UUID, month: date, offset: int, limit: int

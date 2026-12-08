@@ -2,11 +2,14 @@
 
 import secrets
 from contextlib import closing
+from datetime import datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from tests.password_helpers import call, login_password
 from tests.test_iam import ORIGIN, csrf
@@ -90,7 +93,47 @@ def test_monthly_settlement_native(
                 ).status_code
                 == 200
             )
+            # A second Trainer with corroborated registration before the ended month. Seed
+            # dates only in this disposable browser database; do not replace the service clock.
+            previous = datetime.now(ZoneInfo("Asia/Seoul")).date().replace(day=1) - timedelta(
+                days=1
+            )
+            closed_month = previous.strftime("%Y-%m")
+            person = s.send(
+                {
+                    **s.body(),
+                    "name": "마감 검수 대상",
+                    "base_salary_start_month": closed_month,
+                    "base_salary_won": "110000",
+                }
+            )
+            assert person.status_code == 201
+            close_trainer = person.json()["trainer"]["id"]
+            with db.engine.begin() as conn:
+                for table, clock, ident in [
+                    ("workforce_trainers", "created_at", "id"),
+                    ("workforce_initial_snapshots", "created_at", "trainer_id"),
+                    ("workforce_registration_operations", "created_at", "trainer_id"),
+                    ("audit_workforce_initial_events", "created_at", "trainer_id"),
+                    ("workforce_trainer_home_origins", "recorded_at", "trainer_id"),
+                    ("workforce_trainer_state_origins", "recorded_at", "trainer_id"),
+                ]:
+                    conn.execute(
+                        text(
+                            f"UPDATE {table} SET {clock}={clock}-interval '2 months' "
+                            f"WHERE {ident}=:t"
+                        ),
+                        {"t": close_trainer},
+                    )
+                conn.execute(
+                    text("""UPDATE audit_events SET happened_at=happened_at-interval '3 months'
+                   WHERE target_id=:b AND action='branch_create'"""),
+                    {"b": s.branch},
+                )
             identifiers = {
+                "cost_home": s.branch,
+                "close_trainer": close_trainer,
+                "close_month": closed_month,
                 "trainer": t.trainer,
                 "month": m,
                 "rate": rate,

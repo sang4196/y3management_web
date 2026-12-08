@@ -5,5 +5,9 @@
   "explicit_zero_unfinalized",
   "exact_large_won",
   "mobile_long_name_and_won",
-  "cancelled_removed"
+  "cancelled_removed",
+  "closing_whole_cost_and_explicit",
+  "stale_cost_reapproval",
+  "unknown_recovered_original",
+  "original_from_normal_entry"
 ]

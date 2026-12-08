@@ -246,7 +246,41 @@ class AdditionalAmounts:
     other_won: str
 
 
+@dataclass(frozen=True, repr=False)
+class ClosingSupport:
+    session_id: UUID
+    revision: int
+    operation: UUID
+    amount_won: str
+    branch: UUID
+    recorded_at: datetime
+    reason: str
+
+
+@dataclass(frozen=True, repr=False)
+class ClosingPerformance:
+    id: UUID
+    occurred_on: date
+    amount_won: str
+    description: str
+    branch: UUID
+    revision: int
+    operation: UUID
+    changed_at: datetime
+    begin: datetime
+    end: datetime
+    home_version: int
+    source_at: datetime
+    source_move: UUID | None
+    source_origin: str | None
+    end_move: UUID | None
+    reason: str | None
+
+
 class CorrectionPort(Protocol):
+    def closing_additional(
+        self, org: UUID, trainer: UUID, month: date
+    ) -> tuple[tuple[ClosingSupport, ...], tuple[ClosingPerformance, ...]]: ...
     def monthly_amounts(self, org: UUID, trainer: UUID, month: date) -> AdditionalAmounts: ...
     def has_effective_performance(self, org: UUID, trainer: UUID, month: date) -> bool: ...
     def canonical(self, cmd: PerformanceAction) -> PerformanceAction: ...
@@ -289,6 +323,12 @@ class CorrectionPort(Protocol):
 class PerformancePort(Protocol):
     def canonical(self, cmd: PerformanceCommand) -> PerformanceCommand: ...
     def digest(self, cmd: PerformanceCommand, trainer: UUID) -> bytes: ...
+    def state_evidence(
+        self,
+        fact: TrainerIdentityFact,
+        audited: set[tuple[UUID, datetime, UUID, UUID]],
+        now: datetime,
+    ) -> tuple[HistoryFact[bool], ...]: ...
     def home_evidence(
         self,
         fact: TrainerIdentityFact,

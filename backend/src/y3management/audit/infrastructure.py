@@ -36,6 +36,7 @@ from y3management.audit.public import (
     PerformanceSaved,
     ProductEvent,
     RecordedTraining,
+    SettlementConfirmed,
     SupportAmountSaved,
     SupportChanged,
     TrainerHomeEvent,
@@ -68,6 +69,22 @@ class Audit:
             {"o": org, "b": branch},
         )
         return tuple(BranchOperatingEvent(*row) for row in rows)
+
+    def append_settlement(self, event: SettlementConfirmed) -> None:
+        self.s.execute(
+            text("""INSERT INTO audit_initial_settlement_events
+          (organization_id,operation_id,actor_id,trainer_id,month,confirmed_at)
+          VALUES(:organization_id,:operation_id,:actor_id,:trainer_id,:month,:confirmed_at)"""),
+            asdict(event),
+        )
+
+    def state_sources(self, org: UUID, t: UUID) -> set[tuple[UUID, datetime, UUID, UUID]]:
+        rows = self.s.execute(
+            text("""SELECT operation_id,recorded_at,actor_id,target_home
+          FROM audit_trainer_state_events WHERE organization_id=:o AND trainer_id=:t"""),
+            {"o": org, "t": t},
+        )
+        return {(r.operation_id, r.recorded_at, r.actor_id, r.target_home) for r in rows}
 
     def append_monthly_base(self, event: MonthlyBaseChanged) -> None:
         self.s.execute(

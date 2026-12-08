@@ -33,6 +33,7 @@ from y3management.audit.public import (
     PerformanceSaved,
     ProductEvent,
     RecordedTraining,
+    SettlementConfirmed,
     SupportAmountSaved,
     SupportChanged,
     TrainerHomeEvent,
@@ -136,7 +137,9 @@ from y3management.pt_recording import (
     session_payment,
     slot_start,
 )
+from y3management.settlement.closing import SEOUL, closing_review
 from y3management.settlement.public import (
+    ClosingReview,
     GeneralBase,
     MonthlyBase,
     MonthlyBaseCommand,
@@ -2069,7 +2072,13 @@ class Service:
             fact = self._trainer_scope(w, a.caller, t)
             org = a.caller.organization_id
             if w.settlement.month_status(org, t, month) == "FINALIZED":
-                review = MonthlyReview(t, month, "finalized_snapshot_unavailable")
+                review = MonthlyReview(
+                    t,
+                    month,
+                    "finalized"
+                    if w.settlement.original(org, t, month)
+                    else "finalized_snapshot_unavailable",
+                )
             else:
                 payments = w.recordings.monthly_payments(org, t, month, offset, limit)
                 if payments is None:
@@ -2083,6 +2092,118 @@ class Service:
             if snapshot is not None and snapshot != review.snapshot:
                 raise Rejected(409, "settlement_changed")
             return review
+
+    def _closing_facts(
+        self, w: Work, caller: Caller, fact: TrainerIdentityFact, month: date, now: datetime
+    ) -> ClosingReview:
+        org, t = fact.organization_id, fact.trainer_id
+        if month >= now.astimezone(SEOUL).date().replace(day=1):
+            return ClosingReview("blocked", ("month_not_ended",))
+        try:
+            moves, registration = w.audit.home_sources(org, t)
+            homes = w.performances.home_evidence(fact, moves, registration, now)
+            states = w.performances.state_evidence(fact, w.audit.state_sources(org, t), now)
+            training = w.recordings.closing_training(org, t, month)
+            support, other = w.corrections.closing_additional(org, t, month)
+            branches = (
+                {h.branch for h in homes}
+                | {r.performed for r in training}
+                | {a.branch for a in other}
+            )
+            names = w.organization.historical_branch_names(org, branches)
+            payments = w.recordings.monthly_payments(org, t, month, 0, len(training) + 1)
+            if payments is None:
+                raise Rejected(409, "history_unconfirmed")
+            base = self._monthly_base(w, caller, fact, month)
+            events = w.settlement.base_events(org, t, month, 0, 1) if base.revision else ()
+            review = closing_review(
+                base,
+                events[0] if events else None,
+                payments,
+                w.corrections.monthly_amounts(org, t, month),
+                training,
+                support,
+                other,
+                homes,
+                states,
+                names,
+                now,
+            )
+        except Rejected as e:
+            if e.detail in {"history_unconfirmed", "impact_unresolved"}:
+                return ClosingReview("blocked", (e.detail,))
+            raise
+        if review.status == "ready" and review.facts is not None:
+            return replace(
+                review,
+                review_token=w.settlement.review_token(
+                    caller, fact.home_branch_id, t, month, review.facts
+                ),
+            )
+        return review
+
+    def settlement_closing(
+        self, auth: str | None, t: UUID, m: str, *, expected_actor: UUID
+    ) -> ClosingReview:
+        month = parse_month(m)
+        with self.uow.open(consistent_read=True) as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            actor = w.roles.snapshot(a)
+            fact = self._trainer_scope(w, a.caller, t)
+            if w.settlement.month_status(fact.organization_id, t, month) == "FINALIZED":
+                result = w.settlement.original(fact.organization_id, t, month) or ClosingReview(
+                    "legacy_finalized"
+                )
+            else:
+                result = self._closing_facts(w, a.caller, fact, month, w.iam.now())
+            w.roles.confirm_actor(actor, self_change=False)
+            return replace(result, review_token=None) if result.status == "finalized" else result
+
+    def finalize_settlement(
+        self,
+        auth: str | None,
+        nonce: str | None,
+        t: UUID,
+        m: str,
+        op: UUID,
+        token: str,
+        *,
+        expected_actor: UUID,
+    ) -> ClosingReview:
+        month = parse_month(m)
+        with self.uow.open() as w:
+            a = self._training_admin_actor(w, auth, expected_actor)
+            w.iam.csrf(a, nonce)
+            actor = w.roles.snapshot(a)
+            caller = a.caller
+            fact = self._trainer_scope(w, caller, t, exclusive=True)
+            old = w.settlement.original(fact.organization_id, t, month)
+            if old:
+                if old.operation_id != op or old.actor_id != caller.account_id:
+                    raise Rejected(409, "settlement_finalized")
+                if old.review_token != token:
+                    raise Rejected(409, "operation_conflict")
+                w.roles.confirm_actor(actor, self_change=False)
+                return replace(old, review_token=None)
+            w.settlement.lock_unfinalized_month(fact.organization_id, t, month)
+            result = self._closing_facts(w, caller, fact, month, w.iam.now())
+            if result.status != "ready" or result.facts is None:
+                raise Rejected(409, result.reasons[0] if result.reasons else "settlement_changed")
+            if result.review_token != token:
+                raise Rejected(409, "settlement_changed")
+            at = w.iam.now()
+            if month >= at.astimezone(SEOUL).date().replace(day=1):
+                raise Rejected(409, "month_not_ended")
+            closed = w.settlement.seal(
+                caller, fact.home_branch_id, t, month, op, token, result.facts, at
+            )
+            w.audit.append_settlement(
+                SettlementConfirmed(fact.organization_id, op, caller.account_id, t, month, at)
+            )
+            final_at = w.roles.confirm_actor(actor, self_change=False, touch=True)
+            if final_at < at:
+                raise Rejected(409, "clock_conflict")
+            return replace(closed, review_token=None)
 
     def monthly_base_events(
         self, auth: str | None, t: UUID, m: str, offset: int, limit: int, *, expected_actor: UUID

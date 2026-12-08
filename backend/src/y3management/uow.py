@@ -155,7 +155,7 @@ class UnitOfWork:
                     Supports(SupportRepository(session)),
                     Cancellations(session),
                     Recordings(session),
-                    Settlement(session),
+                    Settlement(session, self.settings.iam_key.get_secret_value().encode()),
                 )
                 try:
                     yield work

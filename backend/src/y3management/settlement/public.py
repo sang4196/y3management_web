@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from decimal import Decimal, localcontext
 from hashlib import sha256
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -66,7 +66,9 @@ class MonthComponents:
 class MonthlyReview:
     trainer_id: UUID
     month: date
-    status: Literal["unfinalized", "finalized_snapshot_unavailable", "history_unavailable"]
+    status: Literal[
+        "unfinalized", "finalized", "finalized_snapshot_unavailable", "history_unavailable"
+    ]
     components: MonthComponents | None = None
     ordinary_items: tuple[OrdinaryPayment, ...] = ()
     snapshot: str | None = None
@@ -149,7 +151,34 @@ class MonthlyBaseEvent:
     recorded_at: datetime
 
 
+@dataclass(frozen=True, repr=False)
+class ClosingReview:
+    status: Literal["ready", "blocked", "not_required", "finalized", "legacy_finalized"]
+    reasons: tuple[str, ...] = ()
+    facts: dict[str, Any] | None = None
+    review_token: str | None = None
+    operation_id: UUID | None = None
+    actor_id: UUID | None = None
+    confirmed_at: datetime | None = None
+
+
 class SettlementPort(Protocol):
+    def original(self, org: UUID, t: UUID, m: date) -> ClosingReview | None: ...
+    def review_token(
+        self, caller: Caller, home: UUID, t: UUID, m: date, facts: dict[str, Any]
+    ) -> str: ...
+    def seal(
+        self,
+        caller: Caller,
+        home: UUID,
+        t: UUID,
+        m: date,
+        op: UUID,
+        token: str,
+        facts: dict[str, Any],
+        at: datetime,
+    ) -> ClosingReview: ...
+
     def month_status(self, org: UUID, trainer: UUID, month: date) -> str: ...
     def require_unfinalized_month(self, org: UUID, trainer: UUID, month: date) -> None: ...
     def lock_unfinalized_month(self, org: UUID, trainer: UUID, month: date) -> None: ...

@@ -18,6 +18,8 @@ from y3management.workforce.performances import SEOUL
 from y3management.workforce.public import (
     ActionReceipt,
     AdditionalAmounts,
+    ClosingPerformance,
+    ClosingSupport,
     OfferSource,
     PerformanceAction,
     PerformanceEvent,
@@ -68,6 +70,33 @@ _STATE = (
 class Corrections:
     def __init__(self, session: Session) -> None:
         self.s = session
+
+    def closing_additional(
+        self, org: UUID, trainer: UUID, month: date
+    ) -> tuple[tuple[ClosingSupport, ...], tuple[ClosingPerformance, ...]]:
+        args = {"o": org, "t": trainer, "m": month}
+        support = self.s.execute(
+            text("""SELECT e.session_id,e.version,v.operation_id,
+            e.amount_won::text,e.performed_branch,e.recorded_at,v.reason
+          FROM workforce_effective_support_amounts e JOIN workforce_support_amount_versions v
+          USING(organization_id,session_id,version)
+          WHERE e.organization_id=:o AND e.trainer_id=:t AND e.month=:m ORDER BY e.session_id"""),
+            args,
+        )
+        others = self.s.execute(
+            text("""SELECT e.id,e.occurred_on,e.amount_won::text,e.description,
+            e.cost_branch,e.version,coalesce(a.id,e.id),e.changed_at,p.known_from,p.known_until,
+            e.source_version,p.source_at,p.source_move,p.source_origin,p.end_move,a.reason
+          FROM workforce_performance_states e JOIN workforce_additional_performances p
+            USING(organization_id,id) LEFT JOIN workforce_performance_actions a
+            ON (a.organization_id,a.source_id,a.version)=(e.organization_id,e.id,e.version)
+          WHERE e.organization_id=:o AND e.trainer_id=:t AND e.month=:m
+            AND e.kind IN ('original','edit') ORDER BY e.id"""),
+            args,
+        )
+        return tuple(ClosingSupport(*r) for r in support), tuple(
+            ClosingPerformance(*r) for r in others
+        )
 
     def monthly_amounts(self, org: UUID, trainer: UUID, month: date) -> AdditionalAmounts:
         # NUMERIC permits 131072 integer digits per entry. Two SUMs over 32-digit

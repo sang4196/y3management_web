@@ -143,6 +143,11 @@ class PerformanceActionInput(Input):
         return None if value is None else PerformanceInput.exact_day(value)
 
 
+class SettlementCloseInput(Input):
+    operation_id: UUID
+    review_token: str = Field(strict=True, pattern=r"^[0-9a-f]{64}$", repr=False)
+
+
 class MonthlyBaseInput(Input):
     operation_id: UUID
     kind: Literal["set", "edit", "release"]
@@ -2014,6 +2019,37 @@ p,li{overflow-wrap:anywhere}h1{font-size:1.6rem}""",
                 offset,
                 limit,
                 snapshot,
+                expected_actor=expected_actor,
+            )
+        )
+
+    @router.get("/admin/settlement-components/trainers/{trainer}/{month}/closing")
+    def settlement_closing(
+        request: Request, expected_actor: ExpectedOperatorActor, trainer: UUID, month: str
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).settlement_closing(
+                read(request), trainer, month, expected_actor=expected_actor
+            )
+        )
+
+    @router.post("/admin/settlement-components/trainers/{trainer}/{month}/closing")
+    def finalize_settlement(
+        request: Request,
+        expected_actor: ExpectedOperatorActor,
+        trainer: UUID,
+        month: str,
+        body: SettlementCloseInput,
+    ) -> object:
+        workforce_query(request, set())
+        return asdict(
+            service(request).finalize_settlement(
+                *write(request),
+                trainer,
+                month,
+                body.operation_id,
+                body.review_token,
                 expected_actor=expected_actor,
             )
         )
@@ -4809,6 +4845,7 @@ fieldset{min-width:0}
 
 MEMBER_STYLE += (
     "#settlement-review h2,#settlement-review summary{overflow-wrap:anywhere}\n"
+    "#settlement-review label[hidden]{display:none}#accept-close{display:inline;width:auto}\n"
     "\n#support-list button { display:block; white-space:normal; max-width:100%;"
     " overflow-wrap:anywhere; margin:4px 0; }\n"
     "#support-selection,#support-message { overflow-wrap:anywhere; }\n"

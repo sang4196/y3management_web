@@ -190,7 +190,19 @@ class MonthlyBaseChanged:
     recorded_at: datetime
 
 
+@dataclass(frozen=True)
+class SettlementConfirmed:
+    organization_id: UUID
+    operation_id: UUID
+    actor_id: UUID
+    trainer_id: UUID
+    month: date
+    confirmed_at: datetime
+
+
 class AuditPort(Protocol):
+    def append_settlement(self, event: SettlementConfirmed) -> None: ...
+    def state_sources(self, org: UUID, t: UUID) -> set[tuple[UUID, datetime, UUID, UUID]]: ...
     def append_monthly_base(self, event: MonthlyBaseChanged) -> None: ...
     def append_performance_correction(self, event: PerformanceCorrected) -> None: ...
     def append_performance(self, event: PerformanceSaved) -> None: ...

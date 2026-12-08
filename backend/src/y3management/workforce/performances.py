@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from y3management.contracts import Rejected
+from y3management.contracts import HistoryFact, Rejected
 from y3management.iam.public import Caller
 from y3management.workforce.public import (
     HomeEvidence,
@@ -57,6 +57,69 @@ class Performances:
                 ensure_ascii=False,
             ).encode()
         ).digest()
+
+    def state_evidence(
+        self,
+        fact: TrainerIdentityFact,
+        audited: set[tuple[UUID, datetime, UUID, UUID]],
+        now: datetime,
+    ) -> tuple[HistoryFact[bool], ...]:
+        args = {"o": fact.organization_id, "t": fact.trainer_id}
+        initial = self.s.execute(
+            text("""SELECT b.origin,b.active,b.recorded_at,b.trainer_version,
+          b.registration_operation_id,r.operation_id,s.created_at
+          FROM workforce_trainer_state_origins b
+          JOIN workforce_registration_operations r USING(organization_id,trainer_id)
+          JOIN workforce_initial_snapshots s USING(organization_id,trainer_id)
+          WHERE b.organization_id=:o AND b.trainer_id=:t"""),
+            args,
+        ).first()
+        if (
+            initial is None
+            or not initial.created_at <= initial.recorded_at <= now
+            or initial.trainer_version > fact.version
+            or (
+                initial.origin == "registered"
+                and (
+                    initial.registration_operation_id != initial.operation_id
+                    or initial.recorded_at != initial.created_at
+                )
+            )
+        ):
+            raise Rejected(409, "history_unconfirmed")
+        states = [
+            HistoryFact(
+                initial.recorded_at,
+                str(initial.registration_operation_id or fact.trainer_id),
+                bool(initial.active),
+            )
+        ]
+        rows = self.s.execute(
+            text("""SELECT o.operation_id,o.recorded_at,o.actor_id,o.target_home,
+          o.before_active,o.committed_active,t.recorded_at AS corroborated,
+          o.before_version,o.committed_trainer_version
+          FROM workforce_trainer_state_operations o LEFT JOIN workforce_trainer_state_transitions t
+          USING(organization_id,operation_id,trainer_id)
+          WHERE o.organization_id=:o AND o.trainer_id=:t
+          AND o.changed ORDER BY o.committed_trainer_version"""),
+            args,
+        ).all()
+        if audited != {(r.operation_id, r.recorded_at, r.actor_id, r.target_home) for r in rows}:
+            raise Rejected(409, "history_unconfirmed")
+        v = initial.trainer_version
+        for r in rows:
+            if (
+                r.corroborated != r.recorded_at
+                or r.before_active != states[-1].value
+                or not states[-1].at <= r.recorded_at <= now
+                or not v <= r.before_version < r.committed_trainer_version <= fact.version
+            ):
+                raise Rejected(409, "history_unconfirmed")
+            states.append(HistoryFact(r.recorded_at, str(r.operation_id), r.committed_active))
+            v = r.committed_trainer_version
+        if states[-1].value != fact.active:
+            raise Rejected(409, "history_unconfirmed")
+        return tuple(states)
 
     def home_evidence(
         self,
